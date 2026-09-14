@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use drm::{
-    buffer::DrmFourcc,
+    buffer::{Buffer, DrmFourcc},
     control::{
         atomic, connector,
         dumbbuffer::{DumbBuffer, DumbMapping},
@@ -14,6 +14,22 @@ use std::{
     os::unix::io::{AsFd, BorrowedFd},
     path::Path,
 };
+use tiny_dfr::framebuffer::{copy_damage_rotated, rotated_damage, Damage, FrameGeometry};
+
+fn destination_stride(driver_pitch: usize, backing_height: usize, map_len: usize) -> Result<usize> {
+    if driver_pitch == 0 || backing_height == 0 {
+        return Err(anyhow!("DRM backing store has zero pitch or height"));
+    }
+    let required_len = driver_pitch
+        .checked_mul(backing_height)
+        .ok_or_else(|| anyhow!("DRM backing store size overflow"))?;
+    if required_len > map_len {
+        return Err(anyhow!(
+            "DRM mapping is too short: {map_len} bytes for pitch {driver_pitch} and height {backing_height}"
+        ));
+    }
+    Ok(driver_pitch)
+}
 
 struct Card(File);
 impl AsFd for Card {
@@ -209,5 +225,58 @@ impl DrmBackend {
     }
     pub fn map(&mut self) -> Result<DumbMapping<'_>> {
         Ok(self.card.map_dumb_buffer(&mut self.db)?)
+    }
+
+    pub fn present_frame(
+        &mut self,
+        geometry: FrameGeometry,
+        pixels: &[u8],
+        damage: Damage,
+    ) -> Result<()> {
+        let (backing_width, backing_height) = self.fb_info()?.size();
+        if geometry.width != backing_height || geometry.height > backing_width {
+            return Err(anyhow!(
+                "client framebuffer {}x{} does not match DRM backing store {}x{}",
+                geometry.width,
+                geometry.height,
+                backing_width,
+                backing_height
+            ));
+        }
+
+        let driver_pitch = self.db.pitch() as usize;
+        let mut map = self.map()?;
+        let destination_stride =
+            destination_stride(driver_pitch, backing_height as usize, map.len())?;
+        copy_damage_rotated(pixels, geometry, damage, map.as_mut(), destination_stride)?;
+        drop(map);
+
+        let dirty = rotated_damage(damage, geometry)?;
+        self.dirty(&[ClipRect::new(
+            u16::try_from(dirty.x)?,
+            u16::try_from(dirty.y)?,
+            u16::try_from(dirty.x + dirty.width)?,
+            u16::try_from(dirty.y + dirty.height)?,
+        )])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::destination_stride;
+
+    #[test]
+    fn allocation_tail_padding_does_not_change_the_driver_pitch() {
+        let pitch = 256;
+        let height = 2008;
+        let map_len = pitch * height + 4096;
+
+        assert_eq!(destination_stride(pitch, height, map_len).unwrap(), pitch);
+    }
+
+    #[test]
+    fn mapping_must_cover_every_pitched_row() {
+        let error = destination_stride(256, 2008, 256 * 2008 - 1).unwrap_err();
+        assert!(error.to_string().contains("DRM mapping is too short"));
     }
 }

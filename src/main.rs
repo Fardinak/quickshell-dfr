@@ -30,6 +30,7 @@ use privdrop::PrivDrop;
 use std::{
     cmp::min,
     collections::HashMap,
+    env,
     fs::{self, File, OpenOptions},
     os::{
         fd::{AsFd, AsRawFd},
@@ -38,6 +39,10 @@ use std::{
     panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     time::{Duration, Instant},
+};
+use tiny_dfr::{
+    display_mode::{visible_content, VisibleContent},
+    framebuffer::{copy_damage, Damage, FrameGeometry, FramebufferServer, DEFAULT_SOCKET_PATH},
 };
 use udev::MonitorBuilder;
 
@@ -58,6 +63,8 @@ const BUTTON_COLOR_INACTIVE: f64 = 0.200;
 const BUTTON_COLOR_ACTIVE: f64 = 0.400;
 const DEFAULT_ICON_SIZE: i32 = 48;
 const TIMEOUT_MS: i32 = 10 * 1000;
+const MEDIA_LAYER: usize = 0;
+const FUNCTION_LAYER: usize = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BatteryState {
@@ -331,15 +338,25 @@ impl Button {
         let mut plain = Vec::new();
         let mut charging = Vec::new();
         for icon in [
-            "battery_0_bar", "battery_1_bar", "battery_2_bar", "battery_3_bar",
-            "battery_4_bar", "battery_5_bar", "battery_6_bar", "battery_full",
+            "battery_0_bar",
+            "battery_1_bar",
+            "battery_2_bar",
+            "battery_3_bar",
+            "battery_4_bar",
+            "battery_5_bar",
+            "battery_6_bar",
+            "battery_full",
         ] {
             plain.push(Self::load_battery_image(icon, theme.as_ref()));
         }
         for icon in [
-            "battery_charging_20", "battery_charging_30", "battery_charging_50",
-            "battery_charging_60", "battery_charging_80",
-            "battery_charging_90", "battery_charging_full",
+            "battery_charging_20",
+            "battery_charging_30",
+            "battery_charging_50",
+            "battery_charging_60",
+            "battery_charging_80",
+            "battery_charging_90",
+            "battery_charging_full",
         ] {
             charging.push(Self::load_battery_image(icon, theme.as_ref()));
         }
@@ -814,6 +831,18 @@ where
     );
 }
 
+fn cancel_touches<F>(
+    layers: &mut [FunctionLayer; 2],
+    touches: &mut HashMap<u32, (usize, usize)>,
+    uinput: &mut UInputHandle<F>,
+) where
+    F: AsRawFd,
+{
+    for (_, (layer, button)) in touches.drain() {
+        layers[layer].buttons[button].1.set_active(uinput, false);
+    }
+}
+
 fn main() {
     let mut drm = DrmBackend::open_card().unwrap();
     let (height, width) = drm.mode().size();
@@ -849,6 +878,19 @@ fn real_main(drm: &mut DrmBackend) {
     let (mut cfg, mut layers) = cfg_mgr.load_config(width);
     let mut pixel_shift = PixelShiftManager::new();
     let mut last = Instant::now();
+    let framebuffer_geometry = FrameGeometry::new(width.into(), height.into()).unwrap();
+    let framebuffer_socket = env::var_os("QDFR_FRAMEBUFFER_SOCKET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_SOCKET_PATH));
+    let mut framebuffer_server =
+        FramebufferServer::bind(&framebuffer_socket, framebuffer_geometry).unwrap();
+    let mut remote_frame = vec![0; framebuffer_geometry.buffer_len];
+    eprintln!(
+        "shared framebuffer listening on {} ({}x{}, three XRGB8888 buffers)",
+        framebuffer_socket.display(),
+        framebuffer_geometry.width,
+        framebuffer_geometry.height
+    );
 
     // drop privileges to input and video group
     let groups = ["input", "video"];
@@ -861,7 +903,7 @@ fn real_main(drm: &mut DrmBackend) {
 
     let mut surface =
         ImageSurface::create(Format::ARgb32, db_width as i32, db_height as i32).unwrap();
-    let mut active_layer = 0;
+    let mut fn_pressed = false;
     let mut needs_complete_redraw = true;
 
     let mut input_tb = Libinput::new_with_udev(Interface);
@@ -886,6 +928,12 @@ fn real_main(drm: &mut DrmBackend) {
         .unwrap();
     epoll
         .add(&udev_monitor, EpollEvent::new(EpollFlags::EPOLLIN, 3))
+        .unwrap();
+    epoll
+        .add(
+            framebuffer_server.listener(),
+            EpollEvent::new(EpollFlags::EPOLLIN, 4),
+        )
         .unwrap();
     uinput.set_evbit(EventKind::Key).unwrap();
     for k in Key::iter() {
@@ -912,7 +960,7 @@ fn real_main(drm: &mut DrmBackend) {
 
     let mut digitizer: Option<InputDevice> = None;
     let mut touches = HashMap::<u32, (usize, usize)>::new();
-    let mut last_redraw_ts = if layers[active_layer].faster_refresh {
+    let mut last_redraw_ts = if layers[MEDIA_LAYER].faster_refresh {
         Local::now().second()
     } else {
         Local::now().minute()
@@ -920,7 +968,6 @@ fn real_main(drm: &mut DrmBackend) {
     loop {
         if cfg_mgr.update_config(&mut cfg, &mut layers, width) {
             touches = HashMap::<u32, (usize, usize)>::new();
-            active_layer = 0;
             needs_complete_redraw = true;
         }
 
@@ -936,30 +983,44 @@ fn real_main(drm: &mut DrmBackend) {
             next_timeout_ms = min(next_timeout_ms, pixel_shift_next_timeout_ms);
         }
 
-        let current_ts = if layers[active_layer].faster_refresh {
+        let visible = visible_content(
+            framebuffer_server.is_active(),
+            fn_pressed,
+            cfg.function_row_default,
+        );
+        let visible_fallback_layer = match visible {
+            VisibleContent::Remote => None,
+            VisibleContent::Media => Some(MEDIA_LAYER),
+            VisibleContent::Function => Some(FUNCTION_LAYER),
+        };
+        let status_layer = visible_fallback_layer.unwrap_or(MEDIA_LAYER);
+
+        let current_ts = if layers[status_layer].faster_refresh {
             Local::now().second()
         } else {
             Local::now().minute()
         };
-        if layers[active_layer].displays_time && (current_ts != last_redraw_ts) {
+        if layers[status_layer].displays_time && (current_ts != last_redraw_ts) {
             needs_complete_redraw = true;
             last_redraw_ts = current_ts;
         }
-        if layers[active_layer].displays_battery {
-            for button in &mut layers[active_layer].buttons {
+        if layers[status_layer].displays_battery {
+            for button in &mut layers[status_layer].buttons {
                 if let ButtonImage::Battery(_, _, _) = button.1.image {
                     button.1.changed = true;
                 }
             }
         }
 
-        if needs_complete_redraw || layers[active_layer].buttons.iter().any(|b| b.1.changed) {
+        if let Some(layer) = visible_fallback_layer.filter(|layer| {
+            needs_complete_redraw || layers[*layer].buttons.iter().any(|button| button.1.changed)
+        }) {
             let shift = if cfg.enable_pixel_shift {
                 pixel_shift.get()
             } else {
                 (0.0, 0.0)
             };
-            let clips = layers[active_layer].draw(
+            let clips = layers[layer].draw(
                 &cfg,
                 width as i32,
                 height as i32,
@@ -973,13 +1034,69 @@ fn real_main(drm: &mut DrmBackend) {
             needs_complete_redraw = false;
         }
 
-        match epoll.wait(
-            &mut [EpollEvent::new(EpollFlags::EPOLLIN, 0)],
-            next_timeout_ms as u16,
-        ) {
-            Err(Errno::EINTR) | Ok(_) => 0,
-            e => e.unwrap(),
+        let mut events = [EpollEvent::empty(); 8];
+        let event_count = match epoll.wait(&mut events, next_timeout_ms as u16) {
+            Err(Errno::EINTR) => 0,
+            Ok(count) => count,
+            Err(error) => panic!("epoll wait failed: {error}"),
         };
+
+        if events[..event_count].iter().any(|event| event.data() == 4) {
+            match framebuffer_server.accept_latest() {
+                Ok(update) if update.accepted => {
+                    if update.replaced_active_client {
+                        touches.clear();
+                        needs_complete_redraw = true;
+                    }
+                    epoll
+                        .add(
+                            framebuffer_server.client().unwrap(),
+                            EpollEvent::new(
+                                EpollFlags::EPOLLIN | EpollFlags::EPOLLRDHUP | EpollFlags::EPOLLHUP,
+                                5,
+                            ),
+                        )
+                        .unwrap();
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("failed to accept framebuffer client: {error:#}"),
+            }
+        }
+
+        if events[..event_count].iter().any(|event| event.data() == 5) {
+            let show_remote = matches!(
+                visible_content(true, fn_pressed, cfg.function_row_default),
+                VisibleContent::Remote
+            );
+            match framebuffer_server.process(|pixels, damage| {
+                copy_damage(pixels, &mut remote_frame, framebuffer_geometry, damage)?;
+                if show_remote {
+                    drm.present_frame(framebuffer_geometry, &remote_frame, damage)?;
+                }
+                Ok(())
+            }) {
+                Ok(update) => {
+                    if update.became_active {
+                        cancel_touches(&mut layers, &mut touches, &mut uinput);
+                        if !show_remote {
+                            needs_complete_redraw = true;
+                        }
+                    }
+                    if update.disconnected {
+                        touches.clear();
+                        needs_complete_redraw = true;
+                    }
+                    for error in update.presentation_errors {
+                        eprintln!("rejected userspace framebuffer: {error}");
+                    }
+                }
+                Err(error) => {
+                    eprintln!("disconnecting invalid framebuffer client: {error:#}");
+                    touches.clear();
+                    needs_complete_redraw = true;
+                }
+            }
+        }
 
         _ = udev_monitor.iter().last();
 
@@ -996,23 +1113,47 @@ fn real_main(drm: &mut DrmBackend) {
                 }
                 Event::Keyboard(KeyboardEvent::Key(key)) => {
                     if key.key() == Key::Fn as u32 {
-                        if cfg.double_press_switch_layers > 0 && key.key_state() == KeyState::Pressed {
-                            if last.elapsed() < Duration::from_millis(cfg.double_press_switch_layers.into()) {
-                                layers.swap(0, 1);
+                        fn_pressed = key.key_state() == KeyState::Pressed;
+                        if cfg.double_press_switch_layers > 0
+                            && key.key_state() == KeyState::Pressed
+                        {
+                            if last.elapsed()
+                                < Duration::from_millis(cfg.double_press_switch_layers.into())
+                            {
+                                cfg.function_row_default = !cfg.function_row_default;
                             }
                             last = Instant::now();
                         }
-                        let new_layer = match key.key_state() {
-                            KeyState::Pressed => 1,
-                            KeyState::Released => 0,
-                        };
-                        if active_layer != new_layer {
-                            active_layer = new_layer;
-                            needs_complete_redraw = true;
+                        needs_complete_redraw = true;
+                        let visible = visible_content(
+                            framebuffer_server.is_active(),
+                            fn_pressed,
+                            cfg.function_row_default,
+                        );
+                        if framebuffer_server.is_active() {
+                            cancel_touches(&mut layers, &mut touches, &mut uinput);
+                            if visible == VisibleContent::Remote {
+                                drm.present_frame(
+                                    framebuffer_geometry,
+                                    &remote_frame,
+                                    Damage::full(framebuffer_geometry),
+                                )
+                                .unwrap();
+                            }
                         }
                     }
                 }
                 Event::Touch(te) => {
+                    let visible = visible_content(
+                        framebuffer_server.is_active(),
+                        fn_pressed,
+                        cfg.function_row_default,
+                    );
+                    let touch_layer = match visible {
+                        VisibleContent::Remote => continue,
+                        VisibleContent::Media => MEDIA_LAYER,
+                        VisibleContent::Function => FUNCTION_LAYER,
+                    };
                     if Some(te.device()) != digitizer || backlight.current_bl() == 0 {
                         continue;
                     }
@@ -1020,9 +1161,9 @@ fn real_main(drm: &mut DrmBackend) {
                         TouchEvent::Down(dn) => {
                             let x = dn.x_transformed(width as u32);
                             let y = dn.y_transformed(height as u32);
-                            if let Some(btn) = layers[active_layer].hit(width, height, x, y, None) {
-                                touches.insert(dn.seat_slot(), (active_layer, btn));
-                                layers[active_layer].buttons[btn]
+                            if let Some(btn) = layers[touch_layer].hit(width, height, x, y, None) {
+                                touches.insert(dn.seat_slot(), (touch_layer, btn));
+                                layers[touch_layer].buttons[btn]
                                     .1
                                     .set_active(&mut uinput, true);
                             }
@@ -1035,17 +1176,13 @@ fn real_main(drm: &mut DrmBackend) {
                             let x = mtn.x_transformed(width as u32);
                             let y = mtn.y_transformed(height as u32);
                             let (layer, btn) = *touches.get(&mtn.seat_slot()).unwrap();
-                            let hit = layers[active_layer]
-                                .hit(width, height, x, y, Some(btn))
-                                .is_some();
+                            let hit = layers[layer].hit(width, height, x, y, Some(btn)).is_some();
                             layers[layer].buttons[btn].1.set_active(&mut uinput, hit);
                         }
                         TouchEvent::Up(up) => {
-                            if !touches.contains_key(&up.seat_slot()) {
-                                continue;
+                            if let Some((layer, btn)) = touches.remove(&up.seat_slot()) {
+                                layers[layer].buttons[btn].1.set_active(&mut uinput, false);
                             }
-                            let (layer, btn) = *touches.get(&up.seat_slot()).unwrap();
-                            layers[layer].buttons[btn].1.set_active(&mut uinput, false);
                         }
                         _ => {}
                     }

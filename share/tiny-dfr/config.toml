@@ -2,9 +2,11 @@
 # copy it to /etc/tiny-dfr/config.toml and edit that copy.
 # The daemon will merge those two files, giving preference to the one in /etc
 
-# F{number} keys are shown when Fn is not pressed by default.
-# Set this to true if you want the media keys to be shown without Fn pressed
-MediaLayerDefault = false
+# Set this to true to show the function row by default and reveal the framebuffer
+# while Fn is held. If no framebuffer client is active, the media layer takes
+# the framebuffer's place at the same priority. If false, the framebuffer/media
+# layer is shown by default and Fn reveals the function row.
+FunctionRowDefault = false
 
 # Set this to false if you want to hide the button outline,
 # leaving only the text/logo
@@ -35,7 +37,8 @@ AdaptiveBrightness = true
 # Accepted values are 0-255
 ActiveBrightness = 128
 
-# With a quick double press of the FN key switch the default layer.
+# With a quick double press of the FN key toggle FunctionRowDefault for the
+# current daemon session.
 # 0 disables the feature, >0 defines how quick the double press must be in ms.
 # A sensible value to try is around 200.
 DoublePressSwitchLayers = 0

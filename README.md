@@ -1,9 +1,62 @@
 # tiny-dfr
 The most basic dynamic function row daemon possible
 
+## Userspace framebuffer
+
+The daemon exposes three shared XRGB8888 framebuffers over
+`/run/qdfr/framebuffer.sock`. The socket is writable by members of the `video`
+group. A client acquires one buffer, renders into it, submits its index and a
+damage rectangle, and waits for the daemon to release it before reusing it. If
+the client disconnects, the built-in declarative scene is restored.
+
+`FunctionRowDefault` selects which side of the Fn toggle is shown normally.
+With the default value of `false`, the framebuffer is shown normally and
+holding Fn shows the built-in function row. When set to `true`, the function
+row is shown normally and holding Fn reveals the framebuffer. With no active
+client, the media layer takes the framebuffer's place at the same priority.
+
+`qdfr-bench` renders a full-frame animation at 60 FPS by default and reports
+effective frame rate, logical framebuffer throughput, and release latency:
+
+```sh
+cargo run --release --bin qdfr-bench -- --seconds 10 --fps 60
+```
+
+For development, both the daemon and client can use a different socket by
+setting `QDFR_FRAMEBUFFER_SOCKET` or by passing `qdfr-bench --socket PATH`.
+The wire format and buffer ownership rules are documented in
+[docs/framebuffer-protocol.md](docs/framebuffer-protocol.md).
+Initial hardware benchmark results and interpretation notes are recorded in
+[docs/framebuffer-benchmark-findings.md](docs/framebuffer-benchmark-findings.md).
+
+### Video playback
+
+`qdfr-play` streams video through the same three-buffer interface. It runs the
+`ffmpeg` executable at playback speed, scales the video to the dimensions
+reported by the daemon, and asks FFmpeg for XRGB-compatible `bgr0` frames:
+
+```sh
+qdfr-play video.mp4
+qdfr-play --fit crop --loop video.mp4
+qdfr-play --socket /run/qdfr/framebuffer.sock video.webm
+```
+
+The default `contain` fit preserves the whole image and pads unused space with
+black. `crop` fills the Touch Bar and removes overflow from the center.
+
+Tightly packed `bgr0` frames matching the dimensions reported by the daemon can
+also be supplied on stdin. Raw input has no timestamps, so its rate is required:
+
+```sh
+some-frame-producer | qdfr-play --raw --fps 60 -
+```
 
 ## Dependencies
-cairo, libinput, freetype, fontconfig, librsvg 2.59 or later, uinput enabled in kernel config
+
+Build dependencies are cairo, libinput, freetype, fontconfig, librsvg 2.59 or
+later, and uinput enabled in the kernel configuration. `qdfr-play` additionally
+requires the `ffmpeg` executable at runtime for ordinary video files; raw stdin
+mode does not.
 
 ## License
 
