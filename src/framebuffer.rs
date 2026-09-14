@@ -32,6 +32,16 @@ const FRAME_READY_KIND: u8 = 1;
 const FRAME_READY_LEN: usize = 32;
 const FRAME_RELEASE_KIND: u8 = 2;
 const FRAME_RELEASE_LEN: usize = 16;
+const INPUT_SUBSCRIPTION_KIND: u8 = 3;
+const INPUT_SUBSCRIPTION_LEN: usize = 32;
+const TOUCH_DOWN_KIND: u8 = 4;
+const TOUCH_MOTION_KIND: u8 = 5;
+const TOUCH_UP_KIND: u8 = 6;
+const TOUCH_CANCEL_KIND: u8 = 7;
+const TOUCH_FRAME_KIND: u8 = 8;
+const TOUCH_EVENT_LEN: usize = 40;
+const NO_TOUCH_SLOT: u32 = u32::MAX;
+const MAX_QUEUED_TOUCH_EVENTS: usize = 64;
 const RELEASE_PRESENTED: u8 = 0;
 const RELEASE_REJECTED: u8 = 1;
 
@@ -120,6 +130,124 @@ pub struct FrameRelease {
     pub buffer_index: usize,
     pub sequence: u64,
     pub presented: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TouchContact {
+    pub slot: u32,
+    pub x: f32,
+    pub y: f32,
+    pub pressure: Option<f32>,
+    pub major: Option<f32>,
+    pub minor: Option<f32>,
+    pub timestamp_usec: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TouchEvent {
+    Down(TouchContact),
+    Motion(TouchContact),
+    Up { slot: u32, timestamp_usec: u64 },
+    Cancel { timestamp_usec: u64 },
+    Frame { timestamp_usec: u64 },
+}
+
+impl TouchEvent {
+    pub fn timestamp_usec(self) -> u64 {
+        match self {
+            Self::Down(contact) | Self::Motion(contact) => contact.timestamp_usec,
+            Self::Up { timestamp_usec, .. }
+            | Self::Cancel { timestamp_usec }
+            | Self::Frame { timestamp_usec } => timestamp_usec,
+        }
+    }
+
+    fn kind(self) -> u8 {
+        match self {
+            Self::Down(_) => TOUCH_DOWN_KIND,
+            Self::Motion(_) => TOUCH_MOTION_KIND,
+            Self::Up { .. } => TOUCH_UP_KIND,
+            Self::Cancel { .. } => TOUCH_CANCEL_KIND,
+            Self::Frame { .. } => TOUCH_FRAME_KIND,
+        }
+    }
+
+    fn slot(self) -> Option<u32> {
+        match self {
+            Self::Down(contact) | Self::Motion(contact) => Some(contact.slot),
+            Self::Up { slot, .. } => Some(slot),
+            Self::Cancel { .. } | Self::Frame { .. } => None,
+        }
+    }
+
+    fn encode(self) -> [u8; TOUCH_EVENT_LEN] {
+        let mut bytes = [0; TOUCH_EVENT_LEN];
+        bytes[0] = self.kind();
+        bytes[4..8].copy_from_slice(&self.slot().unwrap_or(NO_TOUCH_SLOT).to_le_bytes());
+        bytes[8..16].copy_from_slice(&self.timestamp_usec().to_le_bytes());
+
+        let (x, y, pressure, major, minor) = match self {
+            Self::Down(contact) | Self::Motion(contact) => (
+                contact.x,
+                contact.y,
+                contact.pressure,
+                contact.major,
+                contact.minor,
+            ),
+            _ => (f32::NAN, f32::NAN, None, None, None),
+        };
+        bytes[16..20].copy_from_slice(&x.to_le_bytes());
+        bytes[20..24].copy_from_slice(&y.to_le_bytes());
+        bytes[24..28].copy_from_slice(&pressure.unwrap_or(f32::NAN).to_le_bytes());
+        bytes[28..32].copy_from_slice(&major.unwrap_or(f32::NAN).to_le_bytes());
+        bytes[32..36].copy_from_slice(&minor.unwrap_or(f32::NAN).to_le_bytes());
+        bytes
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != TOUCH_EVENT_LEN {
+            bail!("invalid touch-event message length");
+        }
+        let slot = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        let timestamp_usec = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+        let optional = |range: std::ops::Range<usize>| {
+            let value = f32::from_le_bytes(bytes[range].try_into().unwrap());
+            value.is_finite().then_some(value)
+        };
+        let contact = || -> Result<TouchContact> {
+            if slot == NO_TOUCH_SLOT {
+                bail!("positional touch event has no slot");
+            }
+            let x = optional(16..20).ok_or_else(|| anyhow!("touch event has no x coordinate"))?;
+            let y = optional(20..24).ok_or_else(|| anyhow!("touch event has no y coordinate"))?;
+            Ok(TouchContact {
+                slot,
+                x,
+                y,
+                pressure: optional(24..28),
+                major: optional(28..32),
+                minor: optional(32..36),
+                timestamp_usec,
+            })
+        };
+        match bytes[0] {
+            TOUCH_DOWN_KIND => Ok(Self::Down(contact()?)),
+            TOUCH_MOTION_KIND => Ok(Self::Motion(contact()?)),
+            TOUCH_UP_KIND if slot != NO_TOUCH_SLOT => Ok(Self::Up {
+                slot,
+                timestamp_usec,
+            }),
+            TOUCH_CANCEL_KIND if slot == NO_TOUCH_SLOT => Ok(Self::Cancel { timestamp_usec }),
+            TOUCH_FRAME_KIND if slot == NO_TOUCH_SLOT => Ok(Self::Frame { timestamp_usec }),
+            kind => bail!("invalid touch-event kind or slot {kind}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ServerEvent {
+    FrameReleased(FrameRelease),
+    Touch(TouchEvent),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -427,14 +555,122 @@ fn set_socket_permissions(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
+struct QueuedMessage {
+    bytes: Vec<u8>,
+    written: usize,
+    touch: Option<TouchEvent>,
+}
+
+impl QueuedMessage {
+    fn release(release: FrameRelease) -> Self {
+        Self {
+            bytes: release.encode().to_vec(),
+            written: 0,
+            touch: None,
+        }
+    }
+
+    fn touch(event: TouchEvent) -> Self {
+        Self {
+            bytes: event.encode().to_vec(),
+            written: 0,
+            touch: Some(event),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct OutputQueue {
+    messages: VecDeque<QueuedMessage>,
+    touch_count: usize,
+    release_count: usize,
+}
+
+impl OutputQueue {
+    fn push_release(&mut self, release: FrameRelease) -> Result<()> {
+        if self.release_count == BUFFER_COUNT {
+            bail!("client submitted more frames than the buffer ownership limit");
+        }
+        self.messages.push_back(QueuedMessage::release(release));
+        self.release_count += 1;
+        Ok(())
+    }
+
+    fn push_touch(&mut self, event: TouchEvent) -> Result<()> {
+        if let TouchEvent::Motion(contact) = event {
+            if let Some(index) =
+                self.messages
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(index, queued)| {
+                        (queued.written == 0
+                            && matches!(
+                                queued.touch,
+                                Some(TouchEvent::Motion(previous)) if previous.slot == contact.slot
+                            ))
+                        .then_some(index)
+                    })
+            {
+                self.messages.remove(index);
+                self.touch_count -= 1;
+            }
+        }
+
+        if self.touch_count == MAX_QUEUED_TOUCH_EVENTS {
+            if matches!(event, TouchEvent::Motion(_) | TouchEvent::Frame { .. }) {
+                return Ok(());
+            }
+            if let Some(index) = self.messages.iter().position(|queued| {
+                queued.written == 0 && matches!(queued.touch, Some(TouchEvent::Motion(_)))
+            }) {
+                self.messages.remove(index);
+                self.touch_count -= 1;
+            } else {
+                bail!("input subscriber did not drain its bounded event queue");
+            }
+        }
+
+        self.messages.push_back(QueuedMessage::touch(event));
+        self.touch_count += 1;
+        Ok(())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+    }
+
+    fn flush(&mut self, stream: &mut UnixStream) -> Result<()> {
+        while let Some(message) = self.messages.front_mut() {
+            match stream.write(&message.bytes[message.written..]) {
+                Ok(0) => bail!("framebuffer client disconnected while receiving an event"),
+                Ok(written) => message.written += written,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => return Err(error.into()),
+            }
+            if message.written == message.bytes.len() {
+                if message.touch.is_some() {
+                    self.touch_count -= 1;
+                } else {
+                    self.release_count -= 1;
+                }
+                self.messages.pop_front();
+            }
+        }
+        Ok(())
+    }
+}
+
 struct ServerConnection {
     stream: UnixStream,
     _fd: OwnedFd,
     map: Mmap,
     receive_buffer: Vec<u8>,
-    send_buffer: Vec<u8>,
+    output: OutputQueue,
     last_sequence: Option<u64>,
     active: bool,
+    input_subscribed: bool,
 }
 
 impl ServerConnection {
@@ -448,28 +684,19 @@ impl ServerConnection {
             _fd: fd,
             map,
             receive_buffer: Vec::with_capacity(FRAME_READY_LEN * BUFFER_COUNT),
-            send_buffer: Vec::with_capacity(FRAME_RELEASE_LEN * BUFFER_COUNT),
+            output: OutputQueue::default(),
             last_sequence: None,
             active: false,
+            input_subscribed: false,
         })
     }
 
-    fn queue_release(&mut self, release: FrameRelease) {
-        self.send_buffer.extend_from_slice(&release.encode());
+    fn queue_release(&mut self, release: FrameRelease) -> Result<()> {
+        self.output.push_release(release)
     }
 
-    fn flush_releases(&mut self) -> Result<()> {
-        while !self.send_buffer.is_empty() {
-            match self.stream.write(&self.send_buffer) {
-                Ok(0) => bail!("framebuffer client disconnected while receiving a release"),
-                Ok(written) => {
-                    self.send_buffer.drain(..written);
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(())
+    fn flush_output(&mut self) -> Result<()> {
+        self.output.flush(&mut self.stream)
     }
 }
 
@@ -508,6 +735,30 @@ impl FramebufferServer {
         self.connection
             .as_ref()
             .is_some_and(|connection| connection.active)
+    }
+
+    pub fn wants_write(&self) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|connection| !connection.output.is_empty())
+    }
+
+    pub fn queue_touch(&mut self, event: TouchEvent) -> Result<()> {
+        let Some(connection) = self.connection.as_mut() else {
+            return Ok(());
+        };
+        if !connection.input_subscribed || !connection.active {
+            return Ok(());
+        }
+        connection.output.push_touch(event)?;
+        connection.flush_output()
+    }
+
+    pub fn flush(&mut self) -> Result<()> {
+        if let Some(connection) = self.connection.as_mut() {
+            connection.flush_output()?;
+        }
+        Ok(())
     }
 
     pub fn disconnect(&mut self) -> bool {
@@ -563,6 +814,15 @@ impl FramebufferServer {
         }
 
         while connection.receive_buffer.len() >= FRAME_READY_LEN {
+            if connection.receive_buffer[0] == INPUT_SUBSCRIPTION_KIND {
+                if connection.receive_buffer[1] > 1 {
+                    bail!("invalid input subscription value");
+                }
+                connection.input_subscribed = connection.receive_buffer[1] == 1;
+                connection.receive_buffer.drain(..INPUT_SUBSCRIPTION_LEN);
+                continue;
+            }
+
             let message = FrameReady::decode(&connection.receive_buffer[..FRAME_READY_LEN])?;
             connection.receive_buffer.drain(..FRAME_READY_LEN);
 
@@ -602,10 +862,10 @@ impl FramebufferServer {
                 buffer_index: message.buffer_index,
                 sequence: message.sequence,
                 presented,
-            });
+            })?;
         }
 
-        connection.flush_releases()?;
+        connection.flush_output()?;
         self.connection = Some(connection);
         Ok(update)
     }
@@ -628,6 +888,7 @@ pub struct FrameClient {
     available: VecDeque<usize>,
     acquired: [bool; BUFFER_COUNT],
     in_flight: [Option<u64>; BUFFER_COUNT],
+    pending_events: VecDeque<ServerEvent>,
 }
 
 impl FrameClient {
@@ -646,6 +907,7 @@ impl FrameClient {
             available: (0..BUFFER_COUNT).collect(),
             acquired: [false; BUFFER_COUNT],
             in_flight: [None; BUFFER_COUNT],
+            pending_events: VecDeque::new(),
         })
     }
 
@@ -658,6 +920,18 @@ impl FrameClient {
             .iter()
             .filter(|sequence| sequence.is_some())
             .count()
+    }
+
+    pub fn subscribe_input(&mut self) -> Result<()> {
+        self.set_input_subscription(true)
+    }
+
+    pub fn set_input_subscription(&mut self, subscribed: bool) -> Result<()> {
+        let mut bytes = [0; INPUT_SUBSCRIPTION_LEN];
+        bytes[0] = INPUT_SUBSCRIPTION_KIND;
+        bytes[1] = u8::from(subscribed);
+        self.stream.write_all(&bytes)?;
+        Ok(())
     }
 
     pub fn acquire_buffer(&mut self) -> Result<usize> {
@@ -701,10 +975,7 @@ impl FrameClient {
         Ok(())
     }
 
-    pub fn receive_release(&mut self) -> Result<FrameRelease> {
-        let mut bytes = [0; FRAME_RELEASE_LEN];
-        self.stream.read_exact(&mut bytes)?;
-        let release = FrameRelease::decode(&bytes)?;
+    fn apply_release(&mut self, release: FrameRelease) -> Result<()> {
         if release.buffer_index >= BUFFER_COUNT {
             bail!(
                 "server released invalid buffer index {}",
@@ -716,7 +987,58 @@ impl FrameClient {
         }
         self.in_flight[release.buffer_index] = None;
         self.available.push_back(release.buffer_index);
-        Ok(release)
+        Ok(())
+    }
+
+    fn read_event(&mut self) -> Result<ServerEvent> {
+        let mut kind = [0];
+        self.stream.read_exact(&mut kind)?;
+        match kind[0] {
+            FRAME_RELEASE_KIND => {
+                let mut bytes = [0; FRAME_RELEASE_LEN];
+                bytes[0] = kind[0];
+                self.stream.read_exact(&mut bytes[1..])?;
+                let release = FrameRelease::decode(&bytes)?;
+                self.apply_release(release)?;
+                Ok(ServerEvent::FrameReleased(release))
+            }
+            TOUCH_DOWN_KIND | TOUCH_MOTION_KIND | TOUCH_UP_KIND | TOUCH_CANCEL_KIND
+            | TOUCH_FRAME_KIND => {
+                let mut bytes = [0; TOUCH_EVENT_LEN];
+                bytes[0] = kind[0];
+                self.stream.read_exact(&mut bytes[1..])?;
+                Ok(ServerEvent::Touch(TouchEvent::decode(&bytes)?))
+            }
+            kind => bail!("server sent unknown event kind {kind}"),
+        }
+    }
+
+    pub fn receive_event(&mut self) -> Result<ServerEvent> {
+        if let Some(event) = self.pending_events.pop_front() {
+            return Ok(event);
+        }
+        self.read_event()
+    }
+
+    pub fn receive_release(&mut self) -> Result<FrameRelease> {
+        if let Some(index) = self
+            .pending_events
+            .iter()
+            .position(|event| matches!(event, ServerEvent::FrameReleased(_)))
+        {
+            let Some(ServerEvent::FrameReleased(release)) = self.pending_events.remove(index)
+            else {
+                unreachable!();
+            };
+            return Ok(release);
+        }
+
+        loop {
+            match self.read_event()? {
+                ServerEvent::FrameReleased(release) => return Ok(release),
+                event @ ServerEvent::Touch(_) => self.pending_events.push_back(event),
+            }
+        }
     }
 }
 
@@ -726,9 +1048,7 @@ mod tests {
     use std::{thread, time::Duration};
 
     fn test_socket(name: &str) -> PathBuf {
-        std::env::current_dir()
-            .unwrap()
-            .join(format!(".qdfr-{name}-{}.sock", std::process::id()))
+        std::env::temp_dir().join(format!("qdfr-{name}-{}.sock", std::process::id()))
     }
 
     #[test]
@@ -754,6 +1074,84 @@ mod tests {
             decode_hello(&encode_hello(geometry).unwrap()).unwrap(),
             geometry
         );
+    }
+
+    #[test]
+    fn touch_events_round_trip_with_optional_contact_data() {
+        let events = [
+            TouchEvent::Down(TouchContact {
+                slot: 7,
+                x: 123.5,
+                y: 42.25,
+                pressure: Some(0.75),
+                major: Some(12.0),
+                minor: None,
+                timestamp_usec: 9_876_543,
+            }),
+            TouchEvent::Motion(TouchContact {
+                slot: 7,
+                x: 130.0,
+                y: 43.0,
+                pressure: None,
+                major: None,
+                minor: None,
+                timestamp_usec: 9_876_600,
+            }),
+            TouchEvent::Up {
+                slot: 7,
+                timestamp_usec: 9_876_700,
+            },
+            TouchEvent::Cancel {
+                timestamp_usec: 9_876_800,
+            },
+            TouchEvent::Frame {
+                timestamp_usec: 9_876_900,
+            },
+        ];
+        for event in events {
+            assert_eq!(TouchEvent::decode(&event.encode()).unwrap(), event);
+        }
+    }
+
+    #[test]
+    fn pending_motion_is_coalesced_and_touch_queue_is_bounded() {
+        let mut queue = OutputQueue::default();
+        let motion = |slot, x| {
+            TouchEvent::Motion(TouchContact {
+                slot,
+                x,
+                y: 1.0,
+                pressure: None,
+                major: None,
+                minor: None,
+                timestamp_usec: x as u64,
+            })
+        };
+
+        queue.push_touch(motion(1, 1.0)).unwrap();
+        queue.push_touch(motion(1, 2.0)).unwrap();
+        assert_eq!(queue.touch_count, 1);
+        assert!(matches!(
+            queue.messages.front().and_then(|message| message.touch),
+            Some(TouchEvent::Motion(contact)) if contact.x == 2.0
+        ));
+
+        for slot in 2..=MAX_QUEUED_TOUCH_EVENTS as u32 {
+            queue.push_touch(motion(slot, slot as f32)).unwrap();
+        }
+        assert_eq!(queue.touch_count, MAX_QUEUED_TOUCH_EVENTS);
+        queue
+            .push_touch(TouchEvent::Down(TouchContact {
+                slot: 100,
+                x: 5.0,
+                y: 5.0,
+                pressure: None,
+                major: None,
+                minor: None,
+                timestamp_usec: 100,
+            }))
+            .unwrap();
+        assert_eq!(queue.touch_count, MAX_QUEUED_TOUCH_EVENTS);
     }
 
     #[test]
@@ -885,5 +1283,52 @@ mod tests {
         drop(client);
         drop(server);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn receive_release_preserves_an_interleaved_touch_event() {
+        let path = test_socket("touch-demultiplex");
+        let geometry = FrameGeometry::new(64, 8).unwrap();
+        let mut server = FramebufferServer::bind(&path, geometry).unwrap();
+        let client_path = path.clone();
+        let client_thread = thread::spawn(move || {
+            let mut client = FrameClient::connect(client_path).unwrap();
+            client.subscribe_input().unwrap();
+            client
+        });
+
+        while !server.accept_latest().unwrap().accepted {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let mut client = client_thread.join().unwrap();
+        while !server
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.input_subscribed)
+        {
+            server.process(|_, _| Ok(())).unwrap();
+            thread::sleep(Duration::from_millis(1));
+        }
+
+        server.connection.as_mut().unwrap().active = true;
+        let touch = TouchEvent::Down(TouchContact {
+            slot: 2,
+            x: 20.0,
+            y: 4.0,
+            pressure: None,
+            major: None,
+            minor: None,
+            timestamp_usec: 1234,
+        });
+        server.queue_touch(touch).unwrap();
+
+        let index = client.acquire_buffer().unwrap();
+        client.submit(index, 1, Damage::full(geometry)).unwrap();
+        while server.process(|_, _| Ok(())).unwrap().presented_frames == 0 {
+            thread::sleep(Duration::from_millis(1));
+        }
+
+        assert_eq!(client.receive_release().unwrap().sequence, 1);
+        assert_eq!(client.receive_event().unwrap(), ServerEvent::Touch(touch));
     }
 }

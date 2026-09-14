@@ -29,6 +29,22 @@ The wire format and buffer ownership rules are documented in
 Initial hardware benchmark results and interpretation notes are recorded in
 [docs/framebuffer-benchmark-findings.md](docs/framebuffer-benchmark-findings.md).
 
+### Touch input test
+
+Clients may explicitly subscribe to logical Touch Bar down, motion, up, cancel,
+and synchronization-frame events on the framebuffer socket. Existing clients
+remain release-only unless they subscribe. `qdfr-touch-test` draws every active
+contact in a slot-specific color and logs the event lifecycle:
+
+```sh
+cargo run --release --bin qdfr-touch-test
+qdfr-touch-test --socket /run/qdfr/framebuffer.sock
+```
+
+The input queue is bounded and pending motion is coalesced, so a client that
+stops reading cannot block the daemon. See the protocol document for event
+layout, optional pressure/contact fields, and visibility semantics.
+
 ### Video playback
 
 `qdfr-play` streams video through the same three-buffer interface. It runs the

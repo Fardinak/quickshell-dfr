@@ -10,7 +10,9 @@ use input::{
     event::{
         device::DeviceEvent,
         keyboard::{KeyState, KeyboardEvent, KeyboardEventTrait},
-        touch::{TouchEvent, TouchEventPosition, TouchEventSlot},
+        touch::{
+            TouchEvent as LibinputTouchEvent, TouchEventPosition, TouchEventSlot, TouchEventTrait,
+        },
         Event, EventTrait,
     },
     Device as InputDevice, Libinput, LibinputInterface,
@@ -42,7 +44,10 @@ use std::{
 };
 use tiny_dfr::{
     display_mode::{visible_content, VisibleContent},
-    framebuffer::{copy_damage, Damage, FrameGeometry, FramebufferServer, DEFAULT_SOCKET_PATH},
+    framebuffer::{
+        copy_damage, Damage, FrameGeometry, FramebufferServer, TouchContact,
+        TouchEvent as FramebufferTouchEvent, DEFAULT_SOCKET_PATH,
+    },
 };
 use udev::MonitorBuilder;
 
@@ -414,12 +419,12 @@ impl Button {
         match &self.image {
             ButtonImage::Time(items, _) => items.iter().any(|item| {
                 use chrono::format::{Item, Numeric};
-                match item {
+                matches!(
+                    item,
                     Item::Numeric(Numeric::Second, _)
-                    | Item::Numeric(Numeric::Nanosecond, _)
-                    | Item::Numeric(Numeric::Timestamp, _) => true,
-                    _ => false,
-                }
+                        | Item::Numeric(Numeric::Nanosecond, _)
+                        | Item::Numeric(Numeric::Timestamp, _)
+                )
             }),
             _ => false,
         }
@@ -1113,6 +1118,11 @@ fn real_main(drm: &mut DrmBackend) {
                 }
                 Event::Keyboard(KeyboardEvent::Key(key)) => {
                     if key.key() == Key::Fn as u32 {
+                        let was_remote = visible_content(
+                            framebuffer_server.is_active(),
+                            fn_pressed,
+                            cfg.function_row_default,
+                        ) == VisibleContent::Remote;
                         fn_pressed = key.key_state() == KeyState::Pressed;
                         if cfg.double_press_switch_layers > 0
                             && key.key_state() == KeyState::Pressed
@@ -1132,6 +1142,13 @@ fn real_main(drm: &mut DrmBackend) {
                         );
                         if framebuffer_server.is_active() {
                             cancel_touches(&mut layers, &mut touches, &mut uinput);
+                            if was_remote && visible != VisibleContent::Remote {
+                                let timestamp_usec = key.time_usec();
+                                let _ = framebuffer_server
+                                    .queue_touch(FramebufferTouchEvent::Cancel { timestamp_usec });
+                                let _ = framebuffer_server
+                                    .queue_touch(FramebufferTouchEvent::Frame { timestamp_usec });
+                            }
                             if visible == VisibleContent::Remote {
                                 drm.present_frame(
                                     framebuffer_geometry,
@@ -1149,16 +1166,61 @@ fn real_main(drm: &mut DrmBackend) {
                         fn_pressed,
                         cfg.function_row_default,
                     );
-                    let touch_layer = match visible {
-                        VisibleContent::Remote => continue,
-                        VisibleContent::Media => MEDIA_LAYER,
-                        VisibleContent::Function => FUNCTION_LAYER,
-                    };
                     if Some(te.device()) != digitizer || backlight.current_bl() == 0 {
                         continue;
                     }
+
+                    if visible == VisibleContent::Remote {
+                        let remote_event = match te {
+                            LibinputTouchEvent::Down(down) => {
+                                FramebufferTouchEvent::Down(TouchContact {
+                                    slot: down.seat_slot(),
+                                    x: down.x_transformed(width as u32) as f32,
+                                    y: down.y_transformed(height as u32) as f32,
+                                    pressure: None,
+                                    major: None,
+                                    minor: None,
+                                    timestamp_usec: down.time_usec(),
+                                })
+                            }
+                            LibinputTouchEvent::Motion(motion) => {
+                                FramebufferTouchEvent::Motion(TouchContact {
+                                    slot: motion.seat_slot(),
+                                    x: motion.x_transformed(width as u32) as f32,
+                                    y: motion.y_transformed(height as u32) as f32,
+                                    pressure: None,
+                                    major: None,
+                                    minor: None,
+                                    timestamp_usec: motion.time_usec(),
+                                })
+                            }
+                            LibinputTouchEvent::Up(up) => FramebufferTouchEvent::Up {
+                                slot: up.seat_slot(),
+                                timestamp_usec: up.time_usec(),
+                            },
+                            LibinputTouchEvent::Cancel(cancel) => FramebufferTouchEvent::Cancel {
+                                timestamp_usec: cancel.time_usec(),
+                            },
+                            LibinputTouchEvent::Frame(frame) => FramebufferTouchEvent::Frame {
+                                timestamp_usec: frame.time_usec(),
+                            },
+                            _ => continue,
+                        };
+                        if let Err(error) = framebuffer_server.queue_touch(remote_event) {
+                            eprintln!("disconnecting stalled input subscriber: {error:#}");
+                            framebuffer_server.disconnect();
+                            needs_complete_redraw = true;
+                        }
+                        continue;
+                    }
+
+                    let touch_layer = match visible {
+                        VisibleContent::Media => MEDIA_LAYER,
+                        VisibleContent::Function => FUNCTION_LAYER,
+                        VisibleContent::Remote => unreachable!(),
+                    };
                     match te {
-                        TouchEvent::Down(dn) => {
+                        LibinputTouchEvent::Down(dn) => {
                             let x = dn.x_transformed(width as u32);
                             let y = dn.y_transformed(height as u32);
                             if let Some(btn) = layers[touch_layer].hit(width, height, x, y, None) {
@@ -1168,7 +1230,7 @@ fn real_main(drm: &mut DrmBackend) {
                                     .set_active(&mut uinput, true);
                             }
                         }
-                        TouchEvent::Motion(mtn) => {
+                        LibinputTouchEvent::Motion(mtn) => {
                             if !touches.contains_key(&mtn.seat_slot()) {
                                 continue;
                             }
@@ -1179,7 +1241,7 @@ fn real_main(drm: &mut DrmBackend) {
                             let hit = layers[layer].hit(width, height, x, y, Some(btn)).is_some();
                             layers[layer].buttons[btn].1.set_active(&mut uinput, hit);
                         }
-                        TouchEvent::Up(up) => {
+                        LibinputTouchEvent::Up(up) => {
                             if let Some((layer, btn)) = touches.remove(&up.seat_slot()) {
                                 layers[layer].buttons[btn].1.set_active(&mut uinput, false);
                             }
@@ -1189,6 +1251,15 @@ fn real_main(drm: &mut DrmBackend) {
                 }
                 _ => {}
             }
+        }
+
+        if let Some(client) = framebuffer_server.client() {
+            let mut flags = EpollFlags::EPOLLIN | EpollFlags::EPOLLRDHUP | EpollFlags::EPOLLHUP;
+            if framebuffer_server.wants_write() {
+                flags |= EpollFlags::EPOLLOUT;
+            }
+            let mut event = EpollEvent::new(flags, 5);
+            epoll.modify(client, &mut event).unwrap();
         }
         backlight.update_backlight(&cfg);
     }
