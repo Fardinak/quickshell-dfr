@@ -1,3 +1,9 @@
+> [!IMPORTANT]
+> **This project is now [Waystrip](https://github.com/Fardinak/waystrip).**
+> This repository is a fork of [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr),
+> kept for its history and no longer maintained. If you're looking for tiny-dfr
+> itself, use the original.
+
 # Waystrip
 
 Draws the Touch Bar of T2 MacBook Pros with [Quickshell](https://quickshell.org).
