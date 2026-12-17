@@ -1,9 +1,9 @@
 # Touch Bar backlight on T2 Macs
 
 Findings from reverse-engineering the Touch Bar backlight on a MacBookPro16,2
-(Intel, T2), December 2026. The Linux probe is `src/bin/qdfr-bl-probe.rs`. The
-macOS-side work is in `macos-touchbar-project/` (`touchbar-brightness.m` and
-`touchbar-api-notes.md`).
+(Intel, T2), December 2026. The Linux probe is `src/bin/qdfr-bl-probe.rs`; it
+isn't packaged (`cargo build --release --bin qdfr-bl-probe`). The macOS helper
+(`touchbar-brightness.m`) and notes are not in this repository.
 
 ## Summary
 
@@ -154,7 +154,7 @@ low luminance, which in automatic mode follows the ambient light.
 
 - `IOHIDDeviceSetReport` on the device matching vendor `0x05ac`, product `0x8102`,
   primary usage page `0xff12`, usage 1 works without root and without exclusive
-  access. See `touchbar-brightness.m`.
+  access.
 - The Linux T1 implementation in `sunplex07/appletbdrm` uses the same layout with
   different report IDs. Its report 4 is our report 3, and its report 5 is our report 4.
 - `DFRDisplaySetBrightness` sends an `SBTN` packet over the display protocol. On
@@ -166,9 +166,8 @@ low luminance, which in automatic mode follows the ambient light.
 - `qdfr-bl-probe` detaches the kernel from the USB interface through usbfs.
   `hid-generic` won't bind a device that a more specific driver claims, so
   getting a hidraw node that way isn't reliable.
-- Stop tiny-dfr/qdfr before probing interface 0. Its systemd unit is tied to the
-  backlight device (`BindsTo=`), and the daemon panics when it writes to the
-  sysfs file after the device is gone.
+- Stop `qdfrd.service` before probing interface 0. It sets the backlight through
+  `hid-appletb-bl`, the driver that the probe detaches.
 - A read-modify-write of report 1 copies `0x20 = 5` back into the write. That value
   is out of range and is the wrong command, which is why early probe writes had
   no visible effect. The probe now warns about out-of-range values before it writes.

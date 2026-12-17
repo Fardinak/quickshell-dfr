@@ -1,5 +1,6 @@
 [Unit]
 Description=Touch Bar session service (qdfr)
+Documentation=file:///usr/share/doc/quickshell-dfr/architecture.md
 # Not bound to any Touch Bar device: in keyboard mode (USB configuration 1)
 # there is no display device, and qdfrd waits for the USB device itself.
 After=systemd-logind.service systemd-udevd.service

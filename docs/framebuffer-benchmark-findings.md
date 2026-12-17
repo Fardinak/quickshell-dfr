@@ -1,5 +1,7 @@
 # Shared framebuffer benchmark findings
 
+> Status: measured on the legacy tiny-dfr daemon. Doesn't apply to `qdfr-wl`.
+
 Recorded on 2026-09-13 with a 2008x60 logical framebuffer, an 8064-byte stride,
 three buffers, and full-frame damage on every submission.
 

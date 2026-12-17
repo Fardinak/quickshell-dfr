@@ -7,12 +7,13 @@ dependencies in `Cargo.lock` must already be in the cargo cache
 
 ```sh
 makepkg -Cfs
-sudo pacman -U ./quickshell-dfr-0.4.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./quickshell-dfr-0.4.0-2-x86_64.pkg.tar.zst
 sudo systemctl enable --now qdfrd.service
 systemctl --user enable --now qdfr-wl.service
 ```
 
-The install script reloads systemd and udev but enables nothing.
+The install script reloads systemd and udev but enables and restarts nothing.
+After an update, restart both services.
 
 ## Upgrading from 0.3.x
 

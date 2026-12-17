@@ -54,7 +54,9 @@ driver binding and service state (nobody looked at the panel):
 - [ ] Keys sent from QML reach the focused desktop window; held keys are
       released when the shell exits.
 - [ ] Fn shows the function keys / changes `Qdfr.fn` as expected.
-- [ ] TTY switching away and back: firmware keys on the TTY, bar back on return.
+- [ ] TTY switching away and back: the mode changes both ways (seen in the
+      journal); still to confirm that the keys work on the TTY.
+- [ ] Saving a bar reloads it in place on the panel.
 - [ ] Suspend and resume.
 - [ ] Reboot: firmware keys until login, bar after login, firmware keys at the
       login screen and after shutdown starts.

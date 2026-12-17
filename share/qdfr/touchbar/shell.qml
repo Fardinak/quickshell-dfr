@@ -1,7 +1,7 @@
 // The default Touch Bar shell for qdfr-wl (2008x60, black for the OLED).
 //
-// Copy this directory to ~/.config/quickshell/touchbar/ (or this file and
-// Qdfr.qml to ~/.config/qdfr/, renamed touchbar.qml) to make it your own.
+// Copy this whole directory to ~/.config/quickshell/touchbar/ to make it your
+// own; this file needs Key.qml, Qdfr.qml and icons/ next to it.
 
 import QtQuick
 import QtQuick.Layouts

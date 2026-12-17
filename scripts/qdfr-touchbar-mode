@@ -12,8 +12,8 @@
 # Runs are serialized with a lock (qdfrd's child and its ExecStopPost may
 # overlap). Keyboard mode goes ahead even without the lock: it is the fallback.
 #
-# Machines without a T2 Touch Bar (e.g. Apple Silicon) have nothing to switch;
-# the script then exits 0 so the same systemd unit works everywhere.
+# Without a T2 Touch Bar there is nothing to switch; the script then exits 0 so
+# that ExecStopPost and the package scripts don't fail.
 
 set -u
 

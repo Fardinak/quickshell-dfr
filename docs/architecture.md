@@ -27,10 +27,11 @@ Quickshell (`command` in `qdfr-wl`'s config).
 
 1. Client connects. `qdfrd` accepts only a peer whose uid (`SO_PEERCRED`) owns
    the active session on `seat0`, or has a session there while none is active;
-   anyone else is disconnected. A connected client stays connected (without
-   devices) while another session is active. Both sides send
-   `hello`; a version mismatch disconnects. One client at a time; a new valid
-   one replaces the old one.
+   anyone else is disconnected at once, without `hello`. While another user's
+   session is active, a connected client stays connected (without devices) as
+   long as its user still has a session on `seat0`. Both sides send `hello`; a
+   version mismatch disconnects. One client at a time; a new valid one replaces
+   the old one.
 2. When the shell maps its first surface, the client sends `acquire`. Only then
    does `qdfrd` switch to display mode, open the devices and send `devices`
    with two fds. The firmware keys stay up until there is something to show.
@@ -52,12 +53,19 @@ then close both.
 | `release` | keyboard mode now, display mode no sooner than 3 s later |
 | Client disconnects (exit, crash) | revoke; wait 3 s for a reconnect + `acquire`, then keyboard mode. At most 2 graces per 60 s |
 | Client hung | revoke, disconnect, keyboard mode now |
-| Client can't use the devices and wasn't revoked | it sends `release`: keyboard mode, then `acquire` after 10 s, doubling |
 | Session inactive | revoke, keyboard mode now |
-| Card or touch device gone, `ENODEV` | normal event: revoke, then re-switch if still wanted, with backoff |
+| Card or touch device disappears | normal event: revoke, keyboard mode, then display mode again if still wanted, with backoff |
 | Display mode won't start | keyboard mode, `revoked`, retry with backoff |
 | `qdfrd` exits or crashes | `ExecStopPost` runs `qdfr-touchbar-mode keyboard` |
 | `qdfrd` hangs | systemd watchdog kills it, then as above |
+
+A hang, a disconnect with no grace left and a failed or lost display hold
+display mode off for 1 s, doubling up to 60 s. A grant that lasts 30 s resets
+this.
+
+`qdfr-wl` itself sends `release` when nothing has been mapped for 2 s (the shell
+exited or failed to load), and when the devices fail without a `revoked` within
+1 s; in that case it tries `acquire` again after 10 s, doubling up to 80 s.
 
 On disconnect and on every revoke `qdfrd` releases keys the client still holds.
 DRM cards are found by driver under the Touch Bar's USB device, never by
@@ -71,7 +79,13 @@ implementation is `crates/qdfr-proto`.
 
 Connect to `/run/qdfr/session.sock` with `socket(AF_UNIX, SOCK_SEQPACKET)`.
 Each packet holds exactly one UTF-8 JSON object of at most 4096 bytes, with no
-trailing newline. Malformed or oversized packets close the connection.
+trailing newline. Malformed or oversized packets and unknown `type`s close the
+connection; unknown fields are ignored. There are no error messages: a request
+that isn't allowed right now is dropped silently.
+
+Send `hello` within 2 s of connecting, and only once. Keep reading: a client
+whose receive buffer fills up counts as hung. `qdfr-wl` reconnects within
+seconds and would replace your client, so stop `qdfr-wl.service` first.
 
 Client to `qdfrd`:
 
@@ -91,8 +105,8 @@ Client to `qdfrd`:
 | `{"type":"hello","version":1}` | Protocol version of the service |
 | `{"type":"devices"}` | Display granted. Carries two fds in one `SCM_RIGHTS` control message: the DRM card, then the touch evdev node |
 | `{"type":"revoked","reason":"session_inactive"}` | The fds no longer work; close them. `reason` is `session_inactive`, `device_lost` or `mode_switch_failed` |
-| `{"type":"ping","seq":7}` | Answer from the loop that draws, so that a hang is noticed |
-| `{"type":"fn","pressed":true}` | Fn state, after `devices` and on every change |
+| `{"type":"ping","seq":7}` | Only while you hold the devices. Answer from the loop that draws, so that a hang is noticed |
+| `{"type":"fn","pressed":true}` | Fn state, after `devices` and on every change. Not sent without devices, so treat Fn as released after `revoked` |
 
 What the fds are:
 
@@ -123,8 +137,8 @@ connection, so clients should report it rather than retry in a loop.
 ## QML control socket
 
 `qdfr-wl` listens on a stream socket in `$XDG_RUNTIME_DIR/qdfr/`, exported to
-the shell as `QDFR_SOCKET`. Newline-delimited JSON, usable from
-`Quickshell.Io.Socket`. Several clients may connect.
+the shell as `QDFR_SOCKET` (`control.sock`, mode 0600). Newline-delimited JSON,
+usable from `Quickshell.Io.Socket`. Several clients may connect.
 
 To qdfr-wl:
 
@@ -135,8 +149,13 @@ To qdfr-wl:
 {"type":"backlight","level":"dim"}
 ```
 
-Both requests fail with an `error` while `display` is false. `key` is a Linux `KEY_*` name without the prefix. `action` is `tap` (default),
-`press` or `release`. A connection's held keys are released when it closes.
+`key` is a Linux `KEY_*` name without the prefix, in any case. `action` is `tap`
+(default), `press` or `release`; modifiers go down before the key and up after
+it. A connection's held keys are released when it closes.
+
+A request that succeeds gets no answer. It fails with an `error` while `display`
+is false, for an unknown key and for unknown fields. A line over 1024 bytes
+closes the connection, and at most 16 connections are accepted.
 
 From qdfr-wl, on connect and on every change:
 

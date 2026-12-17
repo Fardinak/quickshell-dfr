@@ -1,5 +1,8 @@
 # qdfr-shell prototype
 
+> Status: legacy. It needs the tiny-dfr daemon (`dev.sh`), and its finding was
+> superseded by [ADR 0002](../../docs/adr/0002-direct-drm-from-a-user-session-compositor.md).
+
 This is deliberately throwaway architecture-validation code. It answers one
 question: can an unprivileged standalone Qt Quick host render useful QML
 directly into qdfr's shared buffers and receive native Qt touch interaction?
