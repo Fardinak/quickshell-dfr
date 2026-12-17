@@ -1,0 +1,9 @@
+[package]
+name = "qdfr-wl"
+version = "0.4.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+qdfr-proto = { path = "../qdfr-proto" }
