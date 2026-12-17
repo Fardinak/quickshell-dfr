@@ -1,12 +1,20 @@
 [Unit]
 Description=Tiny Apple T2 and Silicon Macs Touch Bar daemon
-After=systemd-user-sessions.service getty@tty1.service plymouth-quit.service systemd-logind.service dev-tiny_dfr_display.device dev-tiny_dfr_backlight.device dev-tiny_dfr_display_backlight.device
-BindsTo=dev-tiny_dfr_display.device dev-tiny_dfr_backlight.device
+After=systemd-user-sessions.service getty@tty1.service plymouth-quit.service systemd-logind.service dev-tiny_dfr_backlight.device dev-tiny_dfr_display_backlight.device
+# Not bound to the display device: on T2 Macs it only exists after
+# ExecStartPre switches the Touch Bar to its display configuration.
+BindsTo=dev-tiny_dfr_backlight.device
 Wants=dev-tiny_dfr_display_backlight.device
 
 [Service]
+# "+" runs these as root outside the sandbox below (ProtectKernelTunables
+# makes /sys read-only). ExecStopPost also runs after a crash or a failed
+# ExecStartPre, so the firmware Fn/media keys always come back.
+ExecStartPre=+/usr/lib/qdfr/qdfr-touchbar-mode display
 ExecStart=/usr/bin/tiny-dfr
+ExecStopPost=+/usr/lib/qdfr/qdfr-touchbar-mode keyboard
 Restart=always
+RestartSec=2s
 RuntimeDirectory=qdfr
 RuntimeDirectoryMode=0755
 

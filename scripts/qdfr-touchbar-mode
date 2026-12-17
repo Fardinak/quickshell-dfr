@@ -1,0 +1,112 @@
+#!/bin/sh
+# Switch a T2 Mac's Touch Bar between its two USB configurations.
+#
+#   keyboard  configuration 1: the T2 firmware draws Esc/Fn/media keys itself
+#             (driven by hid-appletb-kbd). Safe fallback with no daemon running.
+#   display   configuration 2: appletbdrm + hid-multitouch, drawn by qdfr.
+#   status    print the current configuration and display driver state.
+#
+# The device must be fully unconfigured (0) before a new configuration is set:
+# going 1 -> 2 directly makes appletbdrm time out (-110) during probe.
+#
+# Machines without a T2 Touch Bar (e.g. Apple Silicon) have nothing to switch;
+# the script then exits 0 so the same systemd unit works everywhere.
+
+set -u
+
+VENDOR=05ac
+PRODUCT=8302
+ATTEMPTS=3
+WAIT_TENTHS=50 # 5 s per attempt for appletbdrm to create its DRM card
+
+log() { printf 'qdfr-touchbar-mode: %s\n' "$*" >&2; }
+
+find_device() {
+    for dev in /sys/bus/usb/devices/*; do
+        [ -f "$dev/idVendor" ] || continue
+        if [ "$(cat "$dev/idVendor")" = "$VENDOR" ] &&
+            [ "$(cat "$dev/idProduct")" = "$PRODUCT" ]; then
+            echo "$dev"
+            return 0
+        fi
+    done
+    return 1
+}
+
+current_config() { tr -d ' \n' <"$DEV/bConfigurationValue"; }
+
+set_config() {
+    printf '%s\n' "$1" >"$DEV/bConfigurationValue" 2>/dev/null
+}
+
+# The display interface is <device>:2.1, bound to appletbdrm with a drm/card*.
+display_ready() {
+    iface="$DEV:2.1"
+    [ -e "$iface/driver" ] || return 1
+    [ "$(basename "$(readlink -f "$iface/driver")")" = appletbdrm ] || return 1
+    for card in "$iface"/drm/card*; do
+        [ -e "$card" ] && return 0
+    done
+    return 1
+}
+
+wait_display() {
+    i=0
+    while [ "$i" -lt "$WAIT_TENTHS" ]; do
+        display_ready && return 0
+        sleep 0.1
+        i=$((i + 1))
+    done
+    return 1
+}
+
+to_display() {
+    if [ "$(current_config)" = 2 ] && display_ready; then
+        return 0
+    fi
+    attempt=1
+    while [ "$attempt" -le "$ATTEMPTS" ]; do
+        set_config 0 || log "could not unconfigure the device"
+        sleep 0.5
+        if set_config 2 && wait_display; then
+            log "display mode ready (attempt $attempt)"
+            return 0
+        fi
+        log "display mode attempt $attempt failed"
+        attempt=$((attempt + 1))
+        sleep 1
+    done
+    log "giving up on display mode; restoring firmware keys"
+    to_keyboard
+    return 1
+}
+
+to_keyboard() {
+    [ "$(current_config)" = 1 ] && return 0
+    set_config 0 || log "could not unconfigure the device"
+    sleep 0.2
+    if set_config 1; then
+        log "keyboard mode (firmware keys)"
+        return 0
+    fi
+    log "could not switch to keyboard mode"
+    return 1
+}
+
+if ! DEV=$(find_device); then
+    [ "${1:-}" = status ] && echo "no T2 Touch Bar USB device ($VENDOR:$PRODUCT)"
+    exit 0
+fi
+
+case "${1:-}" in
+    display) to_display ;;
+    keyboard) to_keyboard ;;
+    status)
+        printf '%s configuration %s, display %s\n' "$(basename "$DEV")" "$(current_config)" \
+            "$(display_ready && echo ready || echo 'not ready')"
+        ;;
+    *)
+        echo "usage: $0 {display|keyboard|status}" >&2
+        exit 2
+        ;;
+esac

@@ -1,4 +1,8 @@
-ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="8302", ATTR{bConfigurationValue}=="1", ATTR{bConfigurationValue}="0", ATTR{bConfigurationValue}="2"
+# T2 Macs: the Touch Bar boots in USB configuration 1, where the firmware draws
+# Esc/Fn/media keys itself. The service switches it to configuration 2 (DRM
+# display) before the daemon starts and back to 1 after it stops, so the keys
+# survive the daemon stopping or crashing. See qdfr-touchbar-mode.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", ATTR{idProduct}=="8302", TAG+="systemd", ENV{SYSTEMD_WANTS}="tiny-dfr.service"
 
 SUBSYSTEM=="input", ATTR{name}=="Apple Inc. Touch Bar Display Touchpad", TAG+="systemd", ENV{SYSTEMD_WANTS}="tiny-dfr.service"
 SUBSYSTEM=="input", ATTR{name}=="MacBookPro17,1 Touch Bar", TAG+="systemd", ENV{SYSTEMD_WANTS}="tiny-dfr.service"
