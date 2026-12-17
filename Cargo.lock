@@ -1085,46 +1085,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "869675ad2d7541aea90c6d88c81f46a7f4ea9af8cd0395d38f11a95126998a0d"
 
 [[package]]
-name = "qdfr-proto"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "nix 0.29.0",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "qdfr-wl"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "calloop",
- "drm",
- "drm-ffi",
- "libc",
- "nix 0.29.0",
- "png",
- "qdfr-proto",
- "serde",
- "serde_json",
- "smithay",
- "toml 0.8.23",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "qdfrd"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "libc",
- "nix 0.29.0",
- "qdfr-proto",
-]
-
-[[package]]
 name = "quick-xml"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1851,6 +1811,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8eab23fefc9e41f8e841df4a9c707e8a8c4ed26e944ef69297184de2785e3be"
 dependencies = [
  "pkg-config",
+]
+
+[[package]]
+name = "waystrip"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "calloop",
+ "drm",
+ "drm-ffi",
+ "libc",
+ "nix 0.29.0",
+ "png",
+ "serde",
+ "serde_json",
+ "smithay",
+ "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
+ "waystrip-proto",
+]
+
+[[package]]
+name = "waystrip-proto"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "nix 0.29.0",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "waystripd"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "nix 0.29.0",
+ "waystrip-proto",
 ]
 
 [[package]]

@@ -1,0 +1,26 @@
+[Unit]
+Description=Touch Bar compositor and shell (waystrip)
+Documentation=file:///usr/share/doc/waystrip/architecture.md
+# Started with the graphical session so the shell inherits its environment
+# (WAYLAND_DISPLAY, HYPRLAND_INSTANCE_SIGNATURE, DBUS_SESSION_BUS_ADDRESS, ...).
+# The session must import it into the user manager, e.g. Hyprland's
+# `exec-once = dbus-update-activation-environment --systemd --all`, or uwsm.
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/waystrip
+Restart=on-failure
+# Fast enough for the shell to be back within waystripd's 3 s grace period.
+RestartSec=200ms
+# But back off when it keeps failing.
+RestartSteps=8
+RestartMaxDelaySec=30s
+# waystrip releases the Touch Bar and stops the shell on SIGTERM; the rest of
+# the cgroup (the shell's children) goes with it.
+TimeoutStopSec=5s
+
+[Install]
+WantedBy=graphical-session.target

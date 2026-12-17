@@ -1,0 +1,84 @@
+# Nothing here enables or starts a service.
+
+_live() {
+  # Same conditions as pacman's systemd hooks: not in a chroot, systemd booted.
+  ! systemd-detect-virt --chroot >/dev/null 2>&1 && systemd-notify --booted 2>/dev/null
+}
+
+_reload() {
+  _live || return 0
+  systemctl daemon-reload
+  systemctl reload 'user@*.service' 2>/dev/null
+  # No `udevadm trigger` needed: 99-waystrip.rules only matches the display and
+  # touch devices, which are created anew on every switch to display mode.
+  [ -S /run/udev/control ] && udevadm control --reload
+  return 0
+}
+
+_legacy_warnings() {
+  local leftovers="" f
+  for f in /etc/systemd/system/tiny-dfr.service \
+           /etc/systemd/system/*.wants/tiny-dfr.service \
+           /etc/systemd/system/*.wants/qdfrd.service \
+           /etc/udev/rules.d/99-touchbar-tiny-dfr.rules; do
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      leftovers="$leftovers $f"
+    fi
+  done
+  # Any other rule that forces the Touch Bar (05ac:8302) into configuration 2.
+  for f in $(grep -l 'bConfigurationValue}="2"' /etc/udev/rules.d/*.rules 2>/dev/null); do
+    case "$leftovers" in *" $f"*) ;; *) leftovers="$leftovers $f" ;; esac
+  done
+  [ -z "$leftovers" ] && return 0
+
+  echo "==> Leftover files from tiny-dfr / quickshell-dfr were found:"
+  for f in $leftovers; do echo "      $f"; done
+  echo "    They can start the old daemon or force the Touch Bar into display"
+  echo "    mode at boot. Remove them with:"
+  echo "      sudo systemctl stop tiny-dfr.service qdfrd.service"
+  echo "      sudo rm -f$leftovers"
+  echo "      sudo systemctl daemon-reload && sudo udevadm control --reload"
+}
+
+_usage() {
+  echo "==> To use the Touch Bar:"
+  echo "      sudo systemctl enable --now waystripd.service"
+  echo "      systemctl --user enable --now waystrip.service"
+  echo "    Without them the Touch Bar shows the firmware keys."
+}
+
+pre_install() {
+  # Waystrip replaces quickshell-dfr, whose services have other names.
+  _live && systemctl stop tiny-dfr.service qdfrd.service 2>/dev/null
+  return 0
+}
+
+post_install() {
+  _reload
+  # quickshell-dfr 0.3.x could leave the bar in display mode with nothing
+  # drawing it. Bring the firmware keys back.
+  if _live && ! systemctl -q is-active waystripd.service; then
+    /usr/lib/waystrip/waystrip-touchbar-mode keyboard 2>/dev/null
+  fi
+  _usage
+  _legacy_warnings
+}
+
+post_upgrade() {
+  _reload
+  _legacy_warnings
+}
+
+pre_remove() {
+  # Stopping waystripd revokes the devices and its ExecStopPost switches back to
+  # the firmware keys; the switch script is still installed at this point.
+  _live || return 0
+  systemctl stop waystripd.service 2>/dev/null
+  # In case waystripd wasn't running but the bar was left in display mode.
+  /usr/lib/waystrip/waystrip-touchbar-mode keyboard 2>/dev/null
+  return 0
+}
+
+post_remove() {
+  _reload
+}

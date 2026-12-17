@@ -1,0 +1,192 @@
+#!/bin/sh
+# Switch a T2 Mac's Touch Bar between its two USB configurations.
+#
+#   keyboard  configuration 1: the T2 firmware draws Esc/Fn/media keys itself
+#             (driven by hid-appletb-kbd). Safe fallback with no daemon running.
+#   display   configuration 2: appletbdrm + hid-multitouch, drawn by waystrip.
+#   status    print the current configuration and display driver state.
+#
+# The device must be fully unconfigured (0) before a new configuration is set:
+# going 1 -> 2 directly makes appletbdrm time out (-110) during probe.
+#
+# Runs are serialized with a lock (waystripd's child and its ExecStopPost may
+# overlap). Keyboard mode goes ahead even without the lock: it is the fallback.
+#
+# Without a T2 Touch Bar there is nothing to switch; the script then exits 0 so
+# that ExecStopPost and the package scripts don't fail.
+
+set -u
+
+VENDOR=05ac
+PRODUCT=8302
+ATTEMPTS=3
+WAIT_TENTHS=50 # 5 s per attempt for appletbdrm to create its DRM card
+KEYBOARD_ATTEMPTS=5
+DRIVER_TENTHS=20 # 2 s for hid-appletb-kbd to bind after configuration 1
+LOCK_WAIT=10
+SYSFS=/sys
+LOCK=/run/waystrip/touchbar-mode.lock
+
+# sleep must not inherit the lock: a killed run should release it at once.
+nap() { sleep "$1" 9>&-; }
+
+# Tests run against a fake sysfs tree, without waiting. Never as root: then
+# the variable is ignored, so it can't redirect the real service.
+if [ -n "${WAYSTRIP_TEST_SYSFS:-}" ] && [ "$(id -u)" != 0 ]; then
+    SYSFS=$WAYSTRIP_TEST_SYSFS
+    LOCK=$SYSFS/touchbar-mode.lock
+    LOCK_WAIT=1
+    nap() { :; }
+fi
+
+log() { printf 'waystrip-touchbar-mode: %s\n' "$*" >&2; }
+
+find_device() {
+    for dev in "$SYSFS"/bus/usb/devices/*; do
+        [ -f "$dev/idVendor" ] || continue
+        if [ "$(cat "$dev/idVendor")" = "$VENDOR" ] &&
+            [ "$(cat "$dev/idProduct")" = "$PRODUCT" ]; then
+            echo "$dev"
+            return 0
+        fi
+    done
+    return 1
+}
+
+current_config() { tr -d ' \n' <"$DEV/bConfigurationValue" 2>/dev/null; }
+
+set_config() {
+    printf '%s\n' "$1" >"$DEV/bConfigurationValue" 2>/dev/null
+}
+
+driver_of() { basename "$(readlink -f "$1/driver")"; }
+
+# Wait at most LOCK_WAIT seconds for other runs to finish. Fails only if
+# another run holds the lock that long; without flock(1) or a writable lock
+# file there is nothing to wait for.
+lock() {
+    if ! command -v flock >/dev/null 2>&1; then
+        log "flock not found; running unlocked"
+        return 0
+    fi
+    mkdir -p "$(dirname "$LOCK")" 2>/dev/null
+    # Checked first: a failed redirection on exec would end the script.
+    if ! touch "$LOCK" 2>/dev/null || [ ! -w "$LOCK" ]; then
+        log "can't create $LOCK; running unlocked"
+        return 0
+    fi
+    exec 9>>"$LOCK"
+    flock -w "$LOCK_WAIT" 9
+}
+
+# The display interface is bound to appletbdrm and has a drm/card*.
+display_ready() {
+    for iface in "$DEV"/*:2.*; do
+        [ -e "$iface/driver" ] && [ "$(driver_of "$iface")" = appletbdrm ] || continue
+        for card in "$iface"/drm/card*; do
+            [ -e "$card" ] && return 0
+        done
+    done
+    return 1
+}
+
+wait_display() {
+    i=0
+    while [ "$i" -lt "$WAIT_TENTHS" ]; do
+        display_ready && return 0
+        nap 0.1
+        i=$((i + 1))
+    done
+    return 1
+}
+
+# hid-appletb-kbd binds to the HID device under a configuration 1 interface.
+keyboard_driver_bound() {
+    for hid in "$DEV"/*:1.*/*; do
+        [ -e "$hid/driver" ] && [ "$(driver_of "$hid")" = hid-appletb-kbd ] && return 0
+    done
+    return 1
+}
+
+wait_keyboard_driver() {
+    i=0
+    while [ "$i" -lt "$DRIVER_TENTHS" ]; do
+        keyboard_driver_bound && return 0
+        nap 0.1
+        i=$((i + 1))
+    done
+    log "warning: configuration 1, but hid-appletb-kbd is not bound; firmware keys may not work"
+    return 1
+}
+
+to_display() {
+    if [ "$(current_config)" = 2 ] && display_ready; then
+        return 0
+    fi
+    attempt=1
+    while [ "$attempt" -le "$ATTEMPTS" ]; do
+        set_config 0 || log "could not unconfigure the device"
+        nap 0.5
+        if set_config 2 && wait_display; then
+            log "display mode ready (attempt $attempt)"
+            return 0
+        fi
+        log "display mode attempt $attempt failed"
+        attempt=$((attempt + 1))
+        nap 1
+    done
+    log "giving up on display mode; restoring firmware keys"
+    to_keyboard
+    return 1
+}
+
+# Configuration 1 is what matters; the driver check only warns.
+to_keyboard() {
+    if [ "$(current_config)" = 1 ]; then
+        wait_keyboard_driver
+        return 0
+    fi
+    attempt=1
+    while [ "$attempt" -le "$KEYBOARD_ATTEMPTS" ]; do
+        set_config 0 || log "could not unconfigure the device"
+        nap 0.2
+        set_config 1 || log "could not set configuration 1"
+        if [ "$(current_config)" = 1 ]; then
+            wait_keyboard_driver
+            log "keyboard mode (firmware keys)"
+            return 0
+        fi
+        log "keyboard mode attempt $attempt failed"
+        attempt=$((attempt + 1))
+        nap 1
+    done
+    log "could not switch to keyboard mode"
+    return 1
+}
+
+if ! DEV=$(find_device); then
+    [ "${1:-}" = status ] && echo "no T2 Touch Bar USB device ($VENDOR:$PRODUCT)"
+    exit 0
+fi
+
+case "${1:-}" in
+    display)
+        if ! lock; then
+            log "another mode switch is still running; not switching to display mode"
+            exit 1
+        fi
+        to_display
+        ;;
+    keyboard)
+        lock || log "could not take the lock; switching to keyboard mode anyway"
+        to_keyboard
+        ;;
+    status)
+        printf '%s configuration %s, display %s\n' "$(basename "$DEV")" "$(current_config)" \
+            "$(display_ready && echo ready || echo 'not ready')"
+        ;;
+    *)
+        echo "usage: $0 {display|keyboard|status}" >&2
+        exit 2
+        ;;
+esac

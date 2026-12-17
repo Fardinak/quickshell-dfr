@@ -1,17 +1,18 @@
-# Maintainer: quickshell-dfr contributors
+# Maintainer: waystrip contributors
 
-pkgname=quickshell-dfr
-pkgver=0.4.0
-pkgrel=2
+pkgname=waystrip
+pkgver=0.5.0
+pkgrel=1
 pkgdesc='Touch Bar for T2 Macs drawn by Quickshell through a small Wayland compositor'
 arch=('x86_64')
 url='https://github.com/Fardinak/quickshell-dfr'
 license=('MIT')
 depends=('glibc' 'libgcc' 'libxkbcommon' 'pixman' 'quickshell' 'systemd-libs')
 makedepends=('cargo')
-conflicts=('tiny-dfr')
+conflicts=('quickshell-dfr' 'tiny-dfr')
+replaces=('quickshell-dfr')
 options=('!lto')
-install=quickshell-dfr.install
+install=waystrip.install
 source=()
 sha256sums=()
 
@@ -38,8 +39,8 @@ build() {
       --release \
       --locked \
       --offline \
-      -p qdfrd \
-      -p qdfr-wl
+      -p waystripd \
+      -p waystrip
 }
 
 check() {
@@ -49,29 +50,29 @@ check() {
       --release \
       --locked \
       --offline \
-      -p qdfr-proto \
-      -p qdfrd \
-      -p qdfr-wl
+      -p waystrip-proto \
+      -p waystripd \
+      -p waystrip
 }
 
 package() {
   local src="$srcdir/source"
 
-  install -Dm755 "$srcdir/target/release/qdfrd" "$pkgdir/usr/bin/qdfrd"
-  install -Dm755 "$srcdir/target/release/qdfr-wl" "$pkgdir/usr/bin/qdfr-wl"
-  install -Dm755 "$src/scripts/qdfr-touchbar-mode" "$pkgdir/usr/lib/qdfr/qdfr-touchbar-mode"
+  install -Dm755 "$srcdir/target/release/waystripd" "$pkgdir/usr/bin/waystripd"
+  install -Dm755 "$srcdir/target/release/waystrip" "$pkgdir/usr/bin/waystrip"
+  install -Dm755 "$src/scripts/waystrip-touchbar-mode" "$pkgdir/usr/lib/waystrip/waystrip-touchbar-mode"
 
-  install -Dm644 "$src/etc/systemd/system/qdfrd.service" \
-    "$pkgdir/usr/lib/systemd/system/qdfrd.service"
-  install -Dm644 "$src/etc/systemd/user/qdfr-wl.service" \
-    "$pkgdir/usr/lib/systemd/user/qdfr-wl.service"
-  install -Dm644 "$src/etc/udev/rules.d/99-qdfr.rules" \
-    "$pkgdir/usr/lib/udev/rules.d/99-qdfr.rules"
+  install -Dm644 "$src/etc/systemd/system/waystripd.service" \
+    "$pkgdir/usr/lib/systemd/system/waystripd.service"
+  install -Dm644 "$src/etc/systemd/user/waystrip.service" \
+    "$pkgdir/usr/lib/systemd/user/waystrip.service"
+  install -Dm644 "$src/etc/udev/rules.d/99-waystrip.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/99-waystrip.rules"
 
-  install -d "$pkgdir/usr/share/qdfr"
-  cp -r --no-preserve=ownership,mode "$src/share/qdfr/touchbar" "$pkgdir/usr/share/qdfr/"
-  find "$pkgdir/usr/share/qdfr" -type d -exec chmod 755 {} +
-  find "$pkgdir/usr/share/qdfr" -type f -exec chmod 644 {} +
+  install -d "$pkgdir/usr/share/waystrip"
+  cp -r --no-preserve=ownership,mode "$src/share/waystrip/touchbar" "$pkgdir/usr/share/waystrip/"
+  find "$pkgdir/usr/share/waystrip" -type d -exec chmod 755 {} +
+  find "$pkgdir/usr/share/waystrip" -type f -exec chmod 644 {} +
 
   install -Dm644 "$src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$src/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"

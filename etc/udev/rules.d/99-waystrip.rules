@@ -1,0 +1,9 @@
+# Keep the Touch Bar's display and touch input off seat0, so the desktop's
+# compositor and libinput leave them alone; waystripd hands them to waystrip.
+# Nothing here switches USB configurations: the Touch Bar stays in
+# configuration 1 (firmware keys) until waystripd is asked for display mode.
+SUBSYSTEM=="drm", KERNEL=="card*", DRIVERS=="adp|appletbdrm", TAG-="master-of-seat", ENV{ID_SEAT}="seat-touchbar"
+
+SUBSYSTEM=="input", ATTR{name}=="Apple Inc. Touch Bar Display Touchpad", ENV{ID_SEAT}="seat-touchbar"
+SUBSYSTEM=="input", ATTR{name}=="MacBookPro17,1 Touch Bar", ENV{ID_SEAT}="seat-touchbar"
+SUBSYSTEM=="input", ATTR{name}=="Mac14,7 Touch Bar", ENV{ID_SEAT}="seat-touchbar"

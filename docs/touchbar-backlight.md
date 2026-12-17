@@ -166,8 +166,8 @@ low luminance, which in automatic mode follows the ambient light.
 - `qdfr-bl-probe` detaches the kernel from the USB interface through usbfs.
   `hid-generic` won't bind a device that a more specific driver claims, so
   getting a hidraw node that way isn't reliable.
-- Stop `qdfrd.service` before probing interface 0. It sets the backlight through
-  `hid-appletb-bl`, the driver that the probe detaches.
+- Stop `waystripd.service` before probing interface 0. It sets the backlight
+  through `hid-appletb-bl`, the driver that the probe detaches.
 - A read-modify-write of report 1 copies `0x20 = 5` back into the write. That value
   is out of range and is the wrong command, which is why early probe writes had
   no visible effect. The probe now warns about out-of-range values before it writes.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Legacy: runs the old tiny-dfr daemon (src/) on the Touch Bar.
-# Stop qdfrd.service first.
+# Stop waystripd.service first.
 set -euo pipefail
 
 # Resolve the checkout before matching the systemd service's working
@@ -23,7 +23,7 @@ install -d -m 0755 /run/qdfr
 
 # Match the service: display configuration while the daemon runs, firmware
 # keys again however it exits (the daemon drops root, so it can't do this).
-mode="$script_dir/scripts/qdfr-touchbar-mode"
+mode="$script_dir/scripts/waystrip-touchbar-mode"
 "$mode" display
 trap '"$mode" keyboard' EXIT
 cd /

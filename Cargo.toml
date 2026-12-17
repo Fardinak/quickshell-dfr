@@ -33,5 +33,5 @@ memmap2 = "0.9"
 pkg-config = "0.3"
 
 [workspace]
-members = ["crates/qdfr-proto", "crates/qdfrd", "crates/qdfr-wl"]
+members = ["crates/waystrip-proto", "crates/waystripd", "crates/waystrip"]
 resolver = "2"

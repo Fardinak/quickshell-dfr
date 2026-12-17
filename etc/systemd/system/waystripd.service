@@ -1,0 +1,64 @@
+[Unit]
+Description=Touch Bar session service (waystrip)
+Documentation=file:///usr/share/doc/waystrip/architecture.md
+# Not bound to any Touch Bar device: in keyboard mode (USB configuration 1)
+# there is no display device, and waystripd waits for the USB device itself.
+After=systemd-logind.service systemd-udevd.service
+Conflicts=tiny-dfr.service
+# After this many crashes the firmware keys simply stay.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/waystripd
+# "+" runs it as root outside the sandbox. It also runs after crashes,
+# watchdog kills and failed starts, so the firmware keys always come back.
+ExecStopPost=+/usr/lib/waystrip/waystrip-touchbar-mode keyboard
+Restart=always
+RestartSec=2s
+# waystripd exits 0 only when stopped.
+RestartPreventExitStatus=0
+# SIGKILL, so a stopped (SIGSTOP) or wedged daemon dies too.
+WatchdogSec=10s
+WatchdogSignal=SIGKILL
+# Also bounds ExecStopPost, whose keyboard switch may need its retries.
+TimeoutStopSec=30s
+RuntimeDirectory=waystrip
+RuntimeDirectoryMode=0755
+
+# DRM master needs CAP_SYS_ADMIN. Device nodes, /dev/uinput and the sysfs
+# files are owned by root, so no DAC override is needed.
+CapabilityBoundingSet=CAP_SYS_ADMIN
+NoNewPrivileges=yes
+DevicePolicy=closed
+DeviceAllow=/dev/uinput rw
+DeviceAllow=char-drm rw
+DeviceAllow=char-input rw
+# /sys stays writable for bConfigurationValue (the child script) and the
+# backlight, so no ProtectKernelTunables=.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateIPC=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

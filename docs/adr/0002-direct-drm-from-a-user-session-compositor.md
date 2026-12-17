@@ -33,17 +33,17 @@ forwarded touch events over the same socket. This worked, but:
 
 Split the work by privilege, as described in `docs/architecture.md`:
 
-- `qdfrd`, a small root system service, owns the USB configuration, opens the
-  Touch Bar's DRM card and touch device, and passes their fds to one client in
-  the active graphical session of `seat0`. It can revoke them at any time
+- `waystripd`, a small root system service, owns the USB configuration, opens
+  the Touch Bar's DRM card and touch device, and passes their fds to one client
+  in the active graphical session of `seat0`. It can revoke them at any time
   (`DRM_IOCTL_DROP_MASTER`, `EVIOCREVOKE`). It also owns `/dev/uinput`, Fn
   detection and the backlight. It draws nothing.
-- `qdfr-wl`, a Wayland compositor running as the user, does the modeset and
+- `waystrip`, a Wayland compositor running as the user, does the modeset and
   draws directly to the DRM card it was given. It exposes one output and
   `wl_touch`, and launches the shell as a client.
 - The shell is stock Quickshell (any layer-shell client works).
 - The only fallback is the firmware: whenever no healthy client drives the
-  bar, `qdfrd` puts it back in configuration 1. There is no fallback scene.
+  bar, `waystripd` puts it back in configuration 1. There is no fallback scene.
 
 ## Alternatives considered
 
@@ -66,8 +66,8 @@ goes with it. The main compositor would also need the bar's card and touch
 device on `seat0`, which conflicts with keeping them away from the desktop.
 
 **Reuse sway (or another existing compositor) as the Touch Bar compositor.**
-Avoids writing a compositor. But sway opens its devices through logind or
-seatd, not from fds handed to it by `qdfrd`, so revocation and the "acquire only
+Avoids writing a compositor. But sway opens its devices through logind or seatd,
+not from fds handed to it by `waystripd`, so revocation and the "acquire only
 when there is something to show" rule would have to be bolted on from outside.
 It also brings in configuration, keyboard and seat handling that a 2008×60
 touch-only output doesn't need, and still needs patches for rotation and touch
@@ -75,7 +75,7 @@ mapping.
 
 ## Consequences
 
-- Quickshell runs as a separate instance, a child of `qdfr-wl`, not inside the
+- Quickshell runs as a separate instance, a child of `waystrip`, not inside the
   user's desktop Quickshell. Shared state between the two needs IPC.
 - Generic toplevel tracking (`wlr-foreign-toplevel`, `ext-foreign-toplevel-list`)
   in the Touch Bar shell sees only the Touch Bar compositor's clients, not the
@@ -86,9 +86,9 @@ mapping.
 - Apple Silicon Macs have no firmware fallback: the bar is always a DRM display
   there. This design is therefore not supported on Apple Silicon. Whether to
   support it (with a different fallback) or drop it is undecided.
-- Any process running as the same user can connect to `qdfr-wl`'s control
-  socket and send key events through `qdfrd`'s uinput device while the bar is
-  active. This is no more than such a process can already do to that user's
+- Any process running as the same user can connect to `waystrip`'s control
+  socket and send key events through `waystripd`'s uinput device while the bar
+  is active. This is no more than such a process can already do to that user's
   session, but it is a new path to `/dev/uinput`.
 - The legacy daemon and its framebuffer protocol stay in `src/` for reference
   but are no longer packaged.
