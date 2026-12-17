@@ -22,18 +22,10 @@ ShellRoot {
             anchors.leftMargin: 8
             anchors.rightMargin: 8
 
-            Key {
-                id: esc
-                name: "ESC"
-                label: "esc"
-                width: 136
-                height: parent.height
-            }
-
-            // Normal row: status in the middle, system controls on the right.
+            // Normal row: status on the left, system controls on the right.
             RowLayout {
                 visible: !Strip.fn
-                anchors { left: esc.right; right: parent.right; top: parent.top; bottom: parent.bottom; leftMargin: 32 }
+                anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom }
                 spacing: 18
 
                 Status { Layout.fillWidth: true; Layout.fillHeight: true }
@@ -58,10 +50,10 @@ ShellRoot {
                 }
             }
 
-            // Fn row: F1-F12 share the space after Esc evenly.
+            // Fn row: F1-F12 share the row evenly.
             RowLayout {
                 visible: Strip.fn
-                anchors { left: esc.right; right: parent.right; top: parent.top; bottom: parent.bottom; leftMargin: 8 }
+                anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom }
                 spacing: 8
 
                 Repeater {

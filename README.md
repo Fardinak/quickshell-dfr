@@ -140,6 +140,15 @@ ShellRoot {
 To start from the default bar instead, copy the whole directory:
 `cp -r /usr/share/waystrip/touchbar ~/.config/quickshell/touchbar`.
 
+The default bar has no Esc key. The 2018 and 2019 models with an identifier
+starting with `MacBookPro15,` have no physical one either; to add it there, put
+this before the first `RowLayout` in your copy of `shell.qml`, and in both
+`RowLayout`s change `left: parent.left` to `left: esc.right; leftMargin: 8`:
+
+```qml
+Key { id: esc; name: "ESC"; label: "esc"; width: 136; height: parent.height }
+```
+
 Keys go to the focused window of your desktop, as if typed on the keyboard.
 Under the hood `Strip` talks to `waystrip` over the socket in
 `$WAYSTRIP_SOCKET`; the protocol is in
@@ -252,8 +261,8 @@ This repository started as a fork of
 [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr). The fork's daemon, which
 drew the bar itself and offered a shared-framebuffer socket
 ([docs/framebuffer-protocol.md](docs/framebuffer-protocol.md)), and its tools
-(`qdfr-bench`, `qdfr-play`, `qdfr-touch-test`, `qdfr-bl-probe`) are still in
-`src/`, but are no longer packaged. `prototype/qdfr-shell` is a Qt Quick client
+(`qdfr-bench`, `qdfr-play`, `qdfr-touch-test`) are still in `src/`, but are no
+longer packaged. `prototype/qdfr-shell` is a Qt Quick client
 for that socket.
 
 These files belong to it too and have nothing to do with the current services:

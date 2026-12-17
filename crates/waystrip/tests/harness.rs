@@ -27,7 +27,6 @@ const WIDTH: usize = 2008;
 const HEIGHT: usize = 60;
 const PITCH: usize = 64;
 
-const KEY_ESC: u16 = 1;
 const KEY_F1: u16 = 59;
 const KEY_F12: u16 = 88;
 const KEY_VOLUMEUP: u16 = 115;
@@ -485,10 +484,9 @@ fn quickshell_harness() -> Option<Harness> {
 }
 
 /// Centres of keys in the default shell (see share/waystrip/touchbar/shell.qml).
-const ESC_X: i32 = 8 + 68;
 const VOLUMEUP_X: i32 = 2008 - 8 - 52;
 fn f_key_x(n: i32) -> i32 {
-    let left = 8 + 136 + 8;
+    let left = 8;
     let width = (2008 - 8 - left - 11 * 8) as f64 / 12.0;
     (left as f64 + (n - 1) as f64 * (width + 8.0) + width / 2.0) as i32
 }
@@ -507,7 +505,6 @@ fn default_shell_renders_and_sends_keys() {
     let (_, normal) = h.screenshot("touchbar-normal.png");
     h.ping();
 
-    h.tap_expect(ESC_X, KEY_ESC);
     h.tap_expect(VOLUMEUP_X, KEY_VOLUMEUP);
 
     // Sliding off a key releases it; the drag stays with the surface.
@@ -536,7 +533,6 @@ fn default_shell_renders_and_sends_keys() {
     assert_ne!(normal, function, "Fn did not change the row");
     h.tap_expect(f_key_x(1), KEY_F1);
     h.tap_expect(f_key_x(12), KEY_F12);
-    h.tap_expect(ESC_X, KEY_ESC);
     h.send(&ServerMsg::Fn { pressed: false }, &[]);
     std::thread::sleep(Duration::from_millis(700));
     h.tap_expect(VOLUMEUP_X, KEY_VOLUMEUP);
@@ -556,7 +552,7 @@ fn default_shell_renders_and_sends_keys() {
     let again = h.wait_for_content(Duration::from_secs(5));
     let differing: Vec<usize> = (0..again.len())
         // The clock and battery may change meanwhile.
-        .filter(|&i| !(160..500).contains(&(i % WIDTH)) && again[i] != normal[i])
+        .filter(|&i| i % WIDTH >= 340 && again[i] != normal[i])
         .collect();
     if let (Some(first), Some(last)) = (differing.first(), differing.last()) {
         h.screenshot("touchbar-regrant.png");
@@ -635,7 +631,7 @@ fn stopped_shell_is_detected_and_replaced() {
     h.ping();
     // It maps again (Acquire is still in force; maybe re-sent after a release).
     std::thread::sleep(Duration::from_secs(2));
-    h.tap_expect(ESC_X, KEY_ESC);
+    h.tap_expect(VOLUMEUP_X, KEY_VOLUMEUP);
 }
 
 #[test]

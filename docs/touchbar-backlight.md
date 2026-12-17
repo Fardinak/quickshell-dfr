@@ -1,8 +1,9 @@
 # Touch Bar backlight on T2 Macs
 
 Findings from reverse-engineering the Touch Bar backlight on a MacBookPro16,2
-(Intel, T2), December 2026. The Linux probe is `src/bin/qdfr-bl-probe.rs`; it
-isn't packaged (`cargo build --release --bin qdfr-bl-probe`). The macOS helper
+(Intel, T2), December 2026. The Linux probe is now `touchbar-bl-probe` in
+[hid-appletb-bl](https://github.com/Fardinak/hid-appletb-bl), which also has a
+newer version of this document. The macOS helper
 (`touchbar-brightness.m`) and notes are not in this repository.
 
 ## Summary
@@ -97,7 +98,7 @@ helper and the probe preserve the remaining bytes.
 0612ff0901a10185030910150125023501450275089501b102091115002780841e00350046d00775209501b1020912150026e8033500450175209501b1020913150027a08601003500456475209501b10285010920150125043501450475089501b1020921150125043501450475089501b1020922150027a08601003500456475209501b1020923150026e8033500450175209501b10285020931150125023501450275089501b1020932150027a08601003500456475209501b1020950150125013501450175089501b1020951150027ffffffff350047ffffffff75409501b10285040940150125013501450175109501b1020941150125023501450275089501b102094215002780841e00350046d00775209501b102094375209501b10209441500250a3501450a75109501b10209451501250b3501450b75109501b1020946150027a08601003500456475209501b102094715002700e1f505350047a08601007520950cb102094815002780841e00350046d0077520950cb10285050960150027ffffff7f3500450175209501b1020961150027ffffff7f3500450175209501b1020962660110550d15012761ea000035004760ea000075209501b102850655006500093115012502350145027508950181020951150027ffffffff350047ffffffff754095018102c0
 ```
 
-`qdfr-bl-probe info` decodes it. The unit exponent is a 4-bit signed nibble, so
+`touchbar-bl-probe info` decodes it. The unit exponent is a 4-bit signed nibble, so
 `0xd` means −3.
 
 ## Setting the brightness
@@ -163,7 +164,7 @@ low luminance, which in automatic mode follows the ambient light.
 
 ## Probing caveats
 
-- `qdfr-bl-probe` detaches the kernel from the USB interface through usbfs.
+- `touchbar-bl-probe` detaches the kernel from the USB interface through usbfs.
   `hid-generic` won't bind a device that a more specific driver claims, so
   getting a hidraw node that way isn't reliable.
 - Stop `waystripd.service` before probing interface 0. It sets the backlight
@@ -173,7 +174,7 @@ low luminance, which in automatic mode follows the ambient light.
   no visible effect. The probe now warns about out-of-range values before it writes.
 - Writes to report 1 never move the light above the firmware's current luminance.
   Every early experiment on report 1 looked like "nothing happens" for that reason.
-- If the probe is killed mid-session, run `qdfr-bl-probe restore` to reconnect the
+- If the probe is killed mid-session, run `touchbar-bl-probe restore` to reconnect the
   interface.
 
 ## Open questions
