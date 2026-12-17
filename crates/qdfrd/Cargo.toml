@@ -6,4 +6,6 @@ license = "MIT"
 
 [dependencies]
 anyhow = "1"
+libc = "0.2"
+nix = { version = "0.29", features = ["event", "ioctl", "socket", "time", "uio"] }
 qdfr-proto = { path = "../qdfr-proto" }
