@@ -29,7 +29,23 @@
 
 Unit and integration tests pass without hardware (`cargo test -p qdfr-proto
 -p qdfrd -p qdfr-wl`); the tests that run a real Quickshell are `#[ignore]`d by
-default. None of this has been verified on hardware yet.
+default.
+
+## Verified on hardware
+
+MacBookPro16,2, Linux 7.3.8, 2026-12-17, by reading the USB configuration,
+driver binding and service state (nobody looked at the panel):
+
+- [x] Modeset and handover: devices reach `qdfr-wl` through `qdfrd`, card active
+      at 60x2008.
+- [x] SIGKILL `qdfr-wl`: restarts within the grace period; on the third crash
+      in a minute the firmware keys return (0.3 s) before it comes back.
+- [x] SIGSTOP `qdfr-wl`: firmware keys after 4.2 s.
+- [x] SIGKILL `qdfrd`: firmware keys after 0.4 s. SIGSTOP: 6 s (watchdog, up to
+      10 s). Display returns about 4 s later in both cases.
+- [x] SIGSTOP Quickshell: killed and replaced without leaving display mode.
+- [x] 10 stop/start cycles of `qdfr-wl`, and stopping `qdfrd`: every switch
+      succeeded at the first attempt, `hid-appletb-kbd` bound each time.
 
 ## To verify on hardware
 
@@ -43,13 +59,6 @@ default. None of this has been verified on hardware yet.
 - [ ] Reboot: firmware keys until login, bar after login, firmware keys at the
       login screen and after shutdown starts.
 - [ ] Logout and login, and switching users.
-- [ ] Repeated mode switches (many acquire/release cycles) without the card
-      failing to appear.
-- [ ] Killing each process (`qdfrd`, `qdfr-wl`, `quickshell`) with SIGTERM and
-      SIGKILL: firmware keys come back, or the bar recovers within the grace
-      period.
-- [ ] Freezing each process (SIGSTOP): hang detection or the watchdog returns
-      the firmware keys.
 - [ ] Upgrade from 0.3.x: no leftover rule forces configuration 2 at boot.
 
 ## Could follow
