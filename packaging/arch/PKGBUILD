@@ -1,32 +1,33 @@
 # Maintainer: quickshell-dfr contributors
 
 pkgname=quickshell-dfr
-pkgver=0.3.7.r3
+pkgver=0.4.0
 pkgrel=1
-pkgdesc='Dynamic Function Row daemon with a userspace shared-framebuffer interface'
-arch=('x86_64' 'aarch64')
-url='https://github.com/AsahiLinux/tiny-dfr'
-license=('MIT' 'Apache-2.0')
-depends=('cairo' 'fontconfig' 'freetype2' 'libinput' 'librsvg' 'systemd-libs')
-makedepends=('pkgconf' 'rust')
-optdepends=('ffmpeg: video-file playback with qdfr-play')
-provides=('tiny-dfr')
+pkgdesc='Touch Bar for T2 Macs drawn by Quickshell through a small Wayland compositor'
+arch=('x86_64')
+url='https://github.com/Fardinak/quickshell-dfr'
+license=('MIT')
+depends=('glibc' 'libgcc' 'libxkbcommon' 'pixman' 'quickshell' 'systemd-libs')
+makedepends=('cargo')
 conflicts=('tiny-dfr')
 options=('!lto')
+install=quickshell-dfr.install
 source=()
 sha256sums=()
 
 _source_root="$(realpath "$startdir/../..")"
 
 prepare() {
-  install -d "$srcdir/source/src/bin"
-  cp "$_source_root/Cargo.toml" "$_source_root/Cargo.lock" "$_source_root/build.rs" \
-    "$srcdir/source/"
-  cp "$_source_root/src/"*.rs "$_source_root/src/crash_bitmap.raw" "$srcdir/source/src/"
-  cp "$_source_root/src/bin/"*.rs "$srcdir/source/src/bin/"
-  cp -a "$_source_root/etc" "$_source_root/share" "$_source_root/docs" "$_source_root/scripts" \
-    "$srcdir/source/"
-  cp "$_source_root/README.md" "$_source_root/LICENSE" "$_source_root/LICENSE.material" \
+  # The root Cargo.toml is both the legacy tiny-dfr package and the workspace,
+  # so cargo needs its sources (src/, build.rs) to read the workspace metadata,
+  # even though only the crates under crates/ are built.
+  rm -rf "$srcdir/source"
+  install -d "$srcdir/source"
+  cp -a \
+    "$_source_root/Cargo.toml" "$_source_root/Cargo.lock" "$_source_root/build.rs" \
+    "$_source_root/src" "$_source_root/crates" \
+    "$_source_root/etc" "$_source_root/share" "$_source_root/scripts" "$_source_root/docs" \
+    "$_source_root/README.md" "$_source_root/LICENSE" \
     "$srcdir/source/"
 }
 
@@ -37,44 +38,42 @@ build() {
       --release \
       --locked \
       --offline \
-      --bins
+      -p qdfrd \
+      -p qdfr-wl
 }
 
 check() {
   CARGO_TARGET_DIR="$srcdir/target" \
     cargo test \
       --manifest-path "$srcdir/source/Cargo.toml" \
+      --release \
       --locked \
       --offline \
-      --all-targets
+      -p qdfr-proto \
+      -p qdfrd \
+      -p qdfr-wl
 }
 
 package() {
-  install -Dm755 "$srcdir/target/release/tiny-dfr" "$pkgdir/usr/bin/tiny-dfr"
-  install -Dm755 "$srcdir/target/release/qdfr-bench" "$pkgdir/usr/bin/qdfr-bench"
-  install -Dm755 "$srcdir/target/release/qdfr-play" "$pkgdir/usr/bin/qdfr-play"
-  install -Dm755 "$srcdir/target/release/qdfr-touch-test" "$pkgdir/usr/bin/qdfr-touch-test"
+  local src="$srcdir/source"
 
-  install -Dm755 "$srcdir/source/scripts/qdfr-touchbar-mode" \
-    "$pkgdir/usr/lib/qdfr/qdfr-touchbar-mode"
-  install -Dm644 "$srcdir/source/etc/systemd/system/tiny-dfr.service" \
-    "$pkgdir/usr/lib/systemd/system/tiny-dfr.service"
-  install -Dm644 "$srcdir/source/etc/systemd/system/systemd-backlight@backlight:228200000.display-pipe.0.service" \
-    "$pkgdir/usr/lib/systemd/system/systemd-backlight@backlight:228200000.display-pipe.0.service"
-  install -Dm644 "$srcdir/source/etc/systemd/system/systemd-backlight@backlight:appletb_backlight.service" \
-    "$pkgdir/usr/lib/systemd/system/systemd-backlight@backlight:appletb_backlight.service"
-  install -Dm644 "$srcdir/source/etc/udev/rules.d/99-touchbar-seat.rules" \
-    "$pkgdir/usr/lib/udev/rules.d/99-touchbar-seat.rules"
-  install -Dm644 "$srcdir/source/etc/udev/rules.d/99-touchbar-tiny-dfr.rules" \
-    "$pkgdir/usr/lib/udev/rules.d/99-touchbar-tiny-dfr.rules"
+  install -Dm755 "$srcdir/target/release/qdfrd" "$pkgdir/usr/bin/qdfrd"
+  install -Dm755 "$srcdir/target/release/qdfr-wl" "$pkgdir/usr/bin/qdfr-wl"
+  install -Dm755 "$src/scripts/qdfr-touchbar-mode" "$pkgdir/usr/lib/qdfr/qdfr-touchbar-mode"
 
-  install -d "$pkgdir/usr/share/tiny-dfr"
-  install -m644 "$srcdir/source/share/tiny-dfr/"* "$pkgdir/usr/share/tiny-dfr/"
+  install -Dm644 "$src/etc/systemd/system/qdfrd.service" \
+    "$pkgdir/usr/lib/systemd/system/qdfrd.service"
+  install -Dm644 "$src/etc/systemd/user/qdfr-wl.service" \
+    "$pkgdir/usr/lib/systemd/user/qdfr-wl.service"
+  install -Dm644 "$src/etc/udev/rules.d/99-qdfr.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/99-qdfr.rules"
 
-  install -Dm644 "$srcdir/source/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 "$srcdir/source/LICENSE.material" \
-    "$pkgdir/usr/share/licenses/$pkgname/LICENSE.material"
-  install -Dm644 "$srcdir/source/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
-  install -Dm644 "$srcdir/source/docs/framebuffer-protocol.md" \
-    "$pkgdir/usr/share/doc/$pkgname/framebuffer-protocol.md"
+  install -d "$pkgdir/usr/share/qdfr"
+  cp -r --no-preserve=ownership,mode "$src/share/qdfr/touchbar" "$pkgdir/usr/share/qdfr/"
+  find "$pkgdir/usr/share/qdfr" -type d -exec chmod 755 {} +
+  find "$pkgdir/usr/share/qdfr" -type f -exec chmod 644 {} +
+
+  install -Dm644 "$src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$src/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$src/docs/architecture.md" "$pkgdir/usr/share/doc/$pkgname/architecture.md"
 }

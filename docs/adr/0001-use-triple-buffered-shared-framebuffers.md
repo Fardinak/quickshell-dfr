@@ -1,6 +1,11 @@
 ---
-status: accepted
+status: superseded
+superseded-by: 0002
 ---
+
+> Superseded by [ADR 0002](0002-direct-drm-from-a-user-session-compositor.md).
+> The daemon described here is the legacy tiny-dfr fork in `src/`, which is no
+> longer packaged.
 
 # Use triple-buffered shared framebuffers for userspace rendering
 

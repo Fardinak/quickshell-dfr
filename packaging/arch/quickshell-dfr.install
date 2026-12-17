@@ -1,0 +1,89 @@
+# Nothing here enables or starts a service.
+
+_live() {
+  # Same conditions as pacman's systemd hooks: not in a chroot, systemd booted.
+  ! systemd-detect-virt --chroot >/dev/null 2>&1 && systemd-notify --booted 2>/dev/null
+}
+
+_reload() {
+  _live || return 0
+  systemctl daemon-reload
+  systemctl reload 'user@*.service' 2>/dev/null
+  # No `udevadm trigger` needed: 99-qdfr.rules only matches the display and
+  # touch devices, which are created anew on every switch to display mode.
+  [ -S /run/udev/control ] && udevadm control --reload
+  return 0
+}
+
+_legacy_warnings() {
+  local leftovers="" f
+  for f in /etc/systemd/system/tiny-dfr.service \
+           /etc/systemd/system/*.wants/tiny-dfr.service \
+           /etc/udev/rules.d/99-touchbar-tiny-dfr.rules; do
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      leftovers="$leftovers $f"
+    fi
+  done
+  # Any other rule that forces the Touch Bar (05ac:8302) into configuration 2.
+  for f in $(grep -l 'bConfigurationValue}="2"' /etc/udev/rules.d/*.rules 2>/dev/null); do
+    case "$leftovers" in *" $f"*) ;; *) leftovers="$leftovers $f" ;; esac
+  done
+  [ -z "$leftovers" ] && return 0
+
+  echo "==> Leftover files from tiny-dfr / quickshell-dfr 0.3 were found:"
+  for f in $leftovers; do echo "      $f"; done
+  echo "    They can start the old daemon or force the Touch Bar into display"
+  echo "    mode at boot. Remove them with:"
+  echo "      sudo systemctl disable --now tiny-dfr.service"
+  echo "      sudo rm -f$leftovers"
+  echo "      sudo systemctl daemon-reload && sudo udevadm control --reload"
+}
+
+_usage() {
+  echo "==> To use the Touch Bar:"
+  echo "      sudo systemctl enable --now qdfrd.service"
+  echo "      systemctl --user enable --now qdfr-wl.service"
+  echo "    Without them the Touch Bar shows the firmware keys."
+}
+
+post_install() {
+  _reload
+  _usage
+  _legacy_warnings
+}
+
+pre_upgrade() {
+  # 0.3.x ran the legacy daemon, which this package no longer ships.
+  if [ "$(vercmp "$2" 0.4.0)" -lt 0 ] && _live; then
+    systemctl stop tiny-dfr.service 2>/dev/null
+  fi
+  return 0
+}
+
+post_upgrade() {
+  _reload
+  if [ "$(vercmp "$2" 0.4.0)" -lt 0 ]; then
+    # Older 0.3.x builds switched to display mode from a udev rule and had no
+    # ExecStopPost, so the bar may still be in display mode with nothing
+    # drawing it. Bring the firmware keys back unless qdfrd is already running.
+    if _live && ! systemctl -q is-active qdfrd.service; then
+      /usr/lib/qdfr/qdfr-touchbar-mode keyboard 2>/dev/null
+    fi
+    _usage
+  fi
+  _legacy_warnings
+}
+
+pre_remove() {
+  # Stopping qdfrd revokes the devices and its ExecStopPost switches back to
+  # the firmware keys; the switch script is still installed at this point.
+  _live || return 0
+  systemctl stop qdfrd.service 2>/dev/null
+  # In case qdfrd wasn't running but the bar was left in display mode.
+  /usr/lib/qdfr/qdfr-touchbar-mode keyboard 2>/dev/null
+  return 0
+}
+
+post_remove() {
+  _reload
+}

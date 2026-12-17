@@ -1,5 +1,8 @@
 # qdfr shared framebuffer and input protocol v1
 
+> Status: this describes the legacy tiny-dfr daemon in `src/`, which is no
+> longer packaged. See [architecture.md](architecture.md) for the current design.
+
 The daemon listens on `/run/qdfr/framebuffer.sock` by default. The path can be
 overridden with `QDFR_FRAMEBUFFER_SOCKET`. The systemd unit creates the parent
 directory, and the daemon makes the socket writable by the `video` group.
