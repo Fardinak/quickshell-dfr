@@ -66,7 +66,7 @@ impl Held {
 
 fn code(name: &str) -> Result<u16, String> {
     // qdfrd never sends SysRq.
-    if name == "SYSRQ" {
+    if name.eq_ignore_ascii_case("SYSRQ") {
         return Err("SYSRQ is not allowed".into());
     }
     keys::code(name).ok_or_else(|| format!("unknown key {name:?}"))

@@ -694,6 +694,50 @@ fn toplevel_is_fullscreen_and_gets_touch() {
     becomes(&h, blue);
 }
 
+/// Saving a bar makes Quickshell reload it in place.
+#[test]
+#[ignore = "runs /usr/bin/quickshell"]
+fn editing_the_bar_reloads_without_a_restart() {
+    if !have_quickshell() {
+        return;
+    }
+    let bar = std::env::temp_dir().join(format!("qdfr-reload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&bar);
+    std::fs::create_dir_all(&bar).unwrap();
+    let write = |colour: &str| {
+        let qml = format!(
+            "import Quickshell\nPanelWindow {{\n    anchors {{ left: true; right: true; top: true; bottom: true }}\n    color: \"#{colour}\"\n}}\n"
+        );
+        std::fs::write(bar.join("shell.qml"), qml).unwrap();
+    };
+    write("204080");
+    let mut h = Harness::start(Some(&format!(
+        "command = [\"quickshell\", \"-p\", \"{}/shell.qml\"]\n",
+        bar.display()
+    )));
+    h.accept();
+    h.expect(ClientMsg::Acquire, Duration::from_secs(20));
+    h.grant();
+    h.wait_for_content(Duration::from_secs(10));
+    let shell = h.wait_for_shell(None, Duration::from_secs(1));
+    for (colour, value) in [("c02020", 0xc02020), ("20c020", 0x20c020)] {
+        // A broken version in between keeps the old bar up.
+        write("\"; nonsense: \"");
+        h.quiet(Duration::from_secs(6));
+        assert_eq!(h.shell_pid(), Some(shell), "shell restarted:\n{}", h.log());
+        write(colour);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while h.frame()[WIDTH * 30 + 1000] & 0xffffff != value {
+            assert!(Instant::now() < deadline, "not reloaded:\n{}", h.log());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Quickshell drops the old window a little later.
+        h.quiet(Duration::from_secs(4));
+        assert_eq!(h.shell_pid(), Some(shell), "shell restarted:\n{}", h.log());
+    }
+    let _ = std::fs::remove_dir_all(&bar);
+}
+
 /// Devices that don't work and aren't revoked would leave the bar dark.
 #[test]
 #[ignore = "runs /usr/bin/quickshell"]

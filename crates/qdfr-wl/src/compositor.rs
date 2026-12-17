@@ -20,14 +20,14 @@ use smithay::reexports::wayland_server::Client;
 use smithay::utils::{Logical, Point, Serial};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    get_parent, is_sync_subsurface, with_states, CompositorClientState, CompositorHandler,
-    CompositorState,
+    add_pre_commit_hook, get_parent, get_role, is_sync_subsurface, with_states,
+    CompositorClientState, CompositorHandler, CompositorState,
 };
 use smithay::wayland::fractional_scale::{with_fractional_scale, FractionalScaleHandler};
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::shell::wlr_layer::{
-    Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData, WlrLayerShellHandler,
-    WlrLayerShellState,
+    Anchor, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState, LayerSurfaceData,
+    WlrLayerShellHandler, WlrLayerShellState, LAYER_SURFACE_ROLE,
 };
 use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, ShellClient, ToplevelSurface, XdgShellHandler, XdgShellState,
@@ -213,6 +213,16 @@ impl State {
     }
 }
 
+fn set_pending_anchor(surface: &WlSurface, anchor: Anchor) {
+    with_states(surface, |states| {
+        states
+            .cached_state
+            .get::<LayerSurfaceCachedState>()
+            .pending()
+            .anchor = anchor;
+    });
+}
+
 impl CompositorHandler for State {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.compositor_state
@@ -223,6 +233,24 @@ impl CompositorHandler for State {
             .get_data::<ClientState>()
             .expect("our client data")
             .compositor
+    }
+
+    /// Qt closes a window by destroying the layer surface and then committing
+    /// the bare wl_surface. smithay 0.7.1 has reset the size and anchors by
+    /// then, finds them invalid and disconnects the client, e.g. whenever
+    /// Quickshell reloads. This hook runs before smithay's and gives such a
+    /// commit anchors that pass.
+    fn new_surface(&mut self, surface: &WlSurface) {
+        add_pre_commit_hook::<State, _>(surface, |state, _, surface| {
+            if get_role(surface) != Some(LAYER_SURFACE_ROLE)
+                || layer_map_for_output(&state.output)
+                    .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+                    .is_some()
+            {
+                return;
+            }
+            set_pending_anchor(surface, Anchor::all());
+        });
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -365,6 +393,8 @@ impl WlrLayerShellHandler for State {
         _layer: Layer,
         namespace: String,
     ) {
+        // The surface may have had a layer role before; see `new_surface`.
+        set_pending_anchor(surface.wl_surface(), Anchor::empty());
         let mut map = layer_map_for_output(&self.output);
         if let Err(error) = map.map_layer(&LayerSurface::new(surface, namespace)) {
             tracing::warn!("layer surface: {error}");

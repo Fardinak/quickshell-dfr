@@ -55,7 +55,13 @@ pub struct ClientState {
 }
 
 impl ClientData for ClientState {
-    fn disconnected(&self, _id: ClientId, _reason: DisconnectReason) {
+    fn disconnected(&self, _id: ClientId, reason: DisconnectReason) {
+        match reason {
+            DisconnectReason::ConnectionClosed => tracing::debug!("client disconnected"),
+            DisconnectReason::ProtocolError(error) => {
+                tracing::warn!("client disconnected for a protocol error: {error}")
+            }
+        }
         if let (Some(pid), Ok(mut gone)) = (self.pid, self.gone.lock()) {
             gone.push(pid);
         }
