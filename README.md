@@ -45,6 +45,21 @@ The input queue is bounded and pending motion is coalesced, so a client that
 stops reading cannot block the daemon. See the protocol document for event
 layout, optional pressure/contact fields, and visibility semantics.
 
+### Qt Quick shell prototype
+
+`prototype/qdfr-shell` is a deliberately throwaway architecture prototype. It
+renders an animated Qt Quick scene directly into the daemon's mapped buffers
+and translates subscribed touch batches into native Qt Quick gestures:
+
+```sh
+./prototype/qdfr-shell/run.sh
+```
+
+It requires CMake and Qt 6.8 or later with the Core, Gui, GuiPrivate, Qml, and
+Quick development packages. See
+[prototype/qdfr-shell/README.md](prototype/qdfr-shell/README.md) for its scope,
+success criteria, custom-QML option, and known private-API constraint.
+
 ### Video playback
 
 `qdfr-play` streams video through the same three-buffer interface. It runs the
