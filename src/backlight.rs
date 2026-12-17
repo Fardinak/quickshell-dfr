@@ -1,5 +1,4 @@
 use crate::config::Config;
-use crate::TIMEOUT_MS;
 use anyhow::{anyhow, Result};
 use input::event::{
     switch::{Switch, SwitchEvent, SwitchState},
@@ -15,8 +14,6 @@ use std::{
 
 const MAX_DISPLAY_BRIGHTNESS: u32 = 509;
 const MAX_TOUCH_BAR_BRIGHTNESS: u32 = 255;
-const BRIGHTNESS_DIM_TIMEOUT: i32 = TIMEOUT_MS * 3; // should be a multiple of TIMEOUT_MS
-const BRIGHTNESS_OFF_TIMEOUT: i32 = TIMEOUT_MS * 6; // should be a multiple of TIMEOUT_MS
 const DIMMED_BRIGHTNESS: u32 = 1;
 
 fn read_attr(path: &Path, attr: &str) -> u32 {
@@ -118,11 +115,13 @@ impl BacklightManager {
     }
     pub fn update_backlight(&mut self, cfg: &Config) {
         let since_last_active = (Instant::now() - self.last_active).as_millis() as u64;
+        let dim_timeout = u64::from(cfg.dimming_timeout).saturating_mul(1_000);
+        let off_timeout = dim_timeout.saturating_mul(2);
         let new_bl = min(
             self.max_bl,
             if self.lid_state == SwitchState::On {
                 0
-            } else if since_last_active < BRIGHTNESS_DIM_TIMEOUT as u64 {
+            } else if cfg.dimming_timeout == 0 || since_last_active < dim_timeout {
                 if cfg.adaptive_brightness {
                     let brightness = if let Some(path) = &self.display_bl_path {
                         read_attr(path, "brightness")
@@ -133,7 +132,7 @@ impl BacklightManager {
                 } else {
                     cfg.active_brightness
                 }
-            } else if since_last_active < BRIGHTNESS_OFF_TIMEOUT as u64 {
+            } else if since_last_active < off_timeout {
                 DIMMED_BRIGHTNESS
             } else {
                 0
